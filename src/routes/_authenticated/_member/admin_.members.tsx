@@ -1,0 +1,153 @@
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { isLeaderOrAdmin, meQuery } from "@/lib/session";
+import { adminChaptersQuery, adminIndustriesQuery, adminProfilesQuery, formatDate, NO_EMAIL_MESSAGE, throwIfError } from "@/lib/admin";
+import { createMemberAccount } from "@/lib/admin.functions";
+import { NEW_INDUSTRY_OPTION, openChapterIndustries } from "@/lib/member-industries";
+import { validateAdminSearch } from "@/lib/admin-search";
+import { AdminChapterFilter, AdminError, AdminLoading, AdminScreen, AdminSearchBox, selectClass, StatusBadge } from "@/components/epn/Admin";
+import { Card, EmptyState } from "@/components/epn/Section";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { MemberCsvImport } from "@/components/epn/MemberCsvImport";
+
+const membershipsQuery = (chapter?: string) => queryOptions({
+  queryKey: ["admin", "memberships", chapter ?? ""],
+  queryFn: async () => {
+    let query = supabase.from("chapter_memberships").select("*").order("started_at", { ascending: false });
+    if (chapter) query = query.eq("chapter_id", chapter);
+    const [memberships, seats, leaders] = await Promise.all([
+      query,
+      supabase.from("industry_seats").select("*"),
+      supabase.from("chapter_leaders").select("*"),
+    ]);
+    throwIfError(memberships.error); throwIfError(seats.error); throwIfError(leaders.error);
+    return { memberships: memberships.data ?? [], seats: seats.data ?? [], leaders: leaders.data ?? [] };
+  },
+});
+
+export const Route = createFileRoute("/_authenticated/_member/admin_/members")({
+  validateSearch: validateAdminSearch,
+  loaderDeps: ({ search }) => ({ chapter: search.chapter }),
+  beforeLoad: async ({ context }) => {
+    const me = await context.queryClient.ensureQueryData(meQuery);
+    if (!me || !isLeaderOrAdmin(me.roles)) throw new Error("Chapter Leader or EPN Administrator access required.");
+  },
+  loader: async ({ context, deps }) => { await Promise.all([context.queryClient.ensureQueryData(adminChaptersQuery), context.queryClient.ensureQueryData(adminProfilesQuery), context.queryClient.ensureQueryData(adminIndustriesQuery), context.queryClient.ensureQueryData(membershipsQuery(deps.chapter))]); },
+  pendingComponent: AdminLoading, errorComponent: AdminError,
+  head: () => ({ meta: [
+    { title: "Members | EPN Admin" }, { name: "description", content: "Add, move, pause, and remove EPN Inner Circle members and their industry seats." },
+    { property: "og:title", content: "Members | EPN Admin" }, { property: "og:description", content: "Add, move, pause, and remove EPN Inner Circle members and their industry seats." },
+    { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
+  ] }),
+  component: MembersAdmin,
+});
+
+function MembersAdmin() {
+  const search = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
+  const qc = useQueryClient();
+  const { data: chapters } = useSuspenseQuery(adminChaptersQuery);
+  const { data: profiles } = useSuspenseQuery(adminProfilesQuery);
+  const { data: industries } = useSuspenseQuery(adminIndustriesQuery);
+  const { data } = useSuspenseQuery(membershipsQuery(search.chapter));
+  const { data: me } = useSuspenseQuery(meQuery);
+  const canAddIndustries = me?.roles.includes("epn_admin") ?? false;
+  const [addChapter, setAddChapter] = useState("");
+  const [addIndustry, setAddIndustry] = useState("");
+  const [moveChapters, setMoveChapters] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function addMember(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    setBusy("add");
+    const form = new FormData(formElement);
+    try {
+      await createMemberAccount({ data: { fullName: String(form.get("full_name") ?? ""), email: String(form.get("email") ?? ""), chapterId: String(form.get("chapter_id") ?? ""), industryId: addIndustry === NEW_INDUSTRY_OPTION ? "" : addIndustry, ...(addIndustry === NEW_INDUSTRY_OPTION ? { newIndustryName: String(form.get("new_industry_name") ?? "") } : {}) } });
+      formElement.reset();
+      setAddChapter("");
+      setAddIndustry("");
+      toast.success(`Member added. ${NO_EMAIL_MESSAGE} The member can use password reset to set a password.`);
+      await qc.invalidateQueries({ queryKey: ["admin"] });
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Member could not be added."); } finally { setBusy(null); }
+  }
+
+  async function setStatus(membershipId: string, status: "active" | "paused") {
+    setBusy(membershipId);
+    const { error } = await supabase.rpc("admin_set_membership", { _membership: membershipId, _status: status });
+    setBusy(null);
+    if (error) { toast.error(error.message); return; }
+    toast.success(status === "paused" ? "Membership paused." : "Membership resumed.");
+    await qc.invalidateQueries({ queryKey: ["admin"] });
+  }
+
+  async function moveMember(event: FormEvent<HTMLFormElement>, membershipId: string) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(membershipId);
+    const { error } = await supabase.rpc("admin_move_member", { _membership: membershipId, _to_chapter: String(form.get("to_chapter") ?? ""), _to_industry: String(form.get("to_industry") ?? "") });
+    setBusy(null);
+    if (error) { toast.error(error.message); return; }
+    toast.success("Member moved. Their former seat was released.");
+    await qc.invalidateQueries({ queryKey: ["admin"] });
+  }
+
+  async function removeMember(event: FormEvent<HTMLFormElement>, membershipId: string) {
+    event.preventDefault();
+    const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+    setBusy(membershipId);
+    const { error } = await supabase.rpc("admin_remove_member", { _membership: membershipId, _reason: reason });
+    setBusy(null);
+    if (error) { toast.error(error.message); return; }
+    toast.success(`Member removed and access ended. ${NO_EMAIL_MESSAGE}`);
+    await qc.invalidateQueries({ queryKey: ["admin"] });
+  }
+
+  const query = search.q?.toLowerCase() ?? "";
+  const rows = data.memberships.filter((membership) => {
+    const profile = profiles.find((item) => item.id === membership.user_id);
+    const seat = data.seats.find((item) => item.member_id === membership.user_id && item.chapter_id === membership.chapter_id);
+    const industry = industries.find((item) => item.id === seat?.industry_id || item.id === profile?.industry_id);
+    const haystack = `${profile?.full_name ?? ""} ${profile?.business_name ?? ""} ${profile?.email ?? ""} ${industry?.name ?? ""}`.toLowerCase();
+    return !query || haystack.includes(query);
+  });
+  const openIndustries = openChapterIndustries(addChapter, data.seats, industries);
+
+  return (
+    <AdminScreen title="Members" description="Search every membership, assign an industry seat, move chapters, pause access, or remove a member with a recorded reason.">
+      <Card title="Add a member"><p className="mb-4 text-sm text-muted-foreground">Creates an account and assigns the chapter and seat immediately. No email is sent; the member can use password reset to set a password.</p><form onSubmit={addMember} className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-2"><Label htmlFor="add-full-name">Full name</Label><Input id="add-full-name" name="full_name" required /></div>
+        <div className="space-y-2"><Label htmlFor="add-email">Email</Label><Input id="add-email" name="email" type="email" required /></div>
+        <div className="space-y-2"><Label htmlFor="add-chapter">Chapter</Label><select id="add-chapter" name="chapter_id" className={selectClass} value={addChapter} onChange={(event) => { setAddChapter(event.target.value); setAddIndustry(""); }} required><option value="">Choose chapter</option>{chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.name}</option>)}</select></div>
+        <div className="space-y-2"><Label htmlFor="add-industry">Open industry seat</Label><select id="add-industry" name="industry_id" className={selectClass} value={addIndustry} onChange={(event) => setAddIndustry(event.target.value)} disabled={!addChapter} required><option value="">{!addChapter ? "Choose a chapter first" : openIndustries.length === 0 ? "No open industry seats" : "Choose seat"}</option>{openIndustries.map((industry) => <option key={industry.id} value={industry.id}>{industry.name}</option>)}{canAddIndustries && addChapter && <option value={NEW_INDUSTRY_OPTION}>Add an industry not listed</option>}</select></div>
+        {addIndustry === NEW_INDUSTRY_OPTION && canAddIndustries && <div className="space-y-2"><Label htmlFor="add-new-industry">New industry name</Label><Input id="add-new-industry" name="new_industry_name" required /></div>}
+        <div className="md:col-span-2"><Button type="submit" disabled={busy === "add" || !addChapter || !addIndustry}>{busy === "add" ? "Adding member" : "Add member"}</Button></div>
+      </form></Card>
+
+      <MemberCsvImport chapters={chapters} industries={industries} seats={data.seats} canAddIndustries={canAddIndustries} />
+
+      <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 lg:flex-row lg:items-end"><AdminChapterFilter chapters={chapters} value={search.chapter} onChange={(chapter) => void navigate({ replace: true, search: (previous) => ({ ...previous, chapter: chapter || undefined, event: undefined }) })} /><AdminSearchBox value={search.q} onSearch={(q) => void navigate({ replace: true, search: (previous) => ({ ...previous, q: q || undefined }) })} /></div>
+      {rows.length === 0 ? <EmptyState message="No members match" hint="Clear the search or chapter filter, or add a member above." /> : <div className="space-y-4">{rows.map((membership) => {
+        const profile = profiles.find((item) => item.id === membership.user_id);
+        const chapter = chapters.find((item) => item.id === membership.chapter_id);
+        const seat = data.seats.find((item) => item.member_id === membership.user_id && item.chapter_id === membership.chapter_id);
+        const industry = industries.find((item) => item.id === seat?.industry_id || item.id === profile?.industry_id);
+        const isLeader = data.leaders.some((leader) => leader.user_id === membership.user_id && leader.chapter_id === membership.chapter_id);
+        const moveChapter = moveChapters[membership.id] ?? "";
+        const targetIndustries = openChapterIndustries(moveChapter, data.seats, industries);
+        return <Card key={membership.id} title={profile?.full_name || "Former member"} action={<StatusBadge value={membership.status} />}>
+          <div className="grid gap-3 text-sm md:grid-cols-2 lg:grid-cols-4"><p><span className="text-muted-foreground">Chapter:</span> {chapter?.name}</p><p><span className="text-muted-foreground">Industry:</span> {industry?.name ?? "Seat released"}</p><p><span className="text-muted-foreground">Role:</span> {isLeader ? "Chapter Leader" : "Member"}</p><p><span className="text-muted-foreground">Payment:</span> <StatusBadge value={membership.payment_status} /></p></div>
+          <p className="mt-3 break-all text-sm text-muted-foreground">{profile?.email} · Joined {formatDate(membership.started_at)}{membership.ended_at ? ` · Ended ${formatDate(membership.ended_at)}` : ""}</p>
+          {membership.end_reason && <p className="mt-2 text-sm text-muted-foreground">Reason: {membership.end_reason}</p>}
+          {membership.status !== "ended" && <div className="mt-5 flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={busy === membership.id} onClick={() => setStatus(membership.id, membership.status === "paused" ? "active" : "paused")}>{membership.status === "paused" ? "Resume membership" : "Pause membership"}</Button><details className="rounded-lg border border-border px-3 py-2"><summary className="tap cursor-pointer text-primary">Move member</summary><form onSubmit={(event) => moveMember(event, membership.id)} className="mt-3 grid min-w-0 gap-3 md:w-xl"><div className="space-y-2"><Label htmlFor={`move-chapter-${membership.id}`}>New chapter</Label><select id={`move-chapter-${membership.id}`} name="to_chapter" className={selectClass} value={moveChapter} onChange={(event) => { setMoveChapters((previous) => ({ ...previous, [membership.id]: event.target.value })); const seatSelect = event.currentTarget.form?.elements.namedItem("to_industry"); if (seatSelect instanceof HTMLSelectElement) seatSelect.value = ""; }} required><option value="">Choose chapter</option>{chapters.filter((item) => item.id !== membership.chapter_id).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div><div className="space-y-2"><Label htmlFor={`move-industry-${membership.id}`}>New open seat</Label><select id={`move-industry-${membership.id}`} name="to_industry" className={selectClass} defaultValue="" disabled={!moveChapter} required><option value="">{!moveChapter ? "Choose a chapter first" : targetIndustries.length === 0 ? "No open industry seats" : "Choose seat"}</option>{targetIndustries.map((industry) => <option key={industry.id} value={industry.id}>{industry.name}</option>)}</select></div><Button type="submit" size="sm" disabled={busy === membership.id || targetIndustries.length === 0}>Move member</Button></form></details><details className="rounded-lg border border-destructive px-3 py-2"><summary className="tap cursor-pointer text-destructive">Remove member</summary><form onSubmit={(event) => removeMember(event, membership.id)} className="mt-3 w-full space-y-3 md:w-96"><div className="space-y-2"><Label htmlFor={`remove-reason-${membership.id}`}>Reason for removal</Label><Textarea id={`remove-reason-${membership.id}`} name="reason" required /></div><p className="text-xs text-muted-foreground">Access ends immediately. The seat is released, the waiting list is flagged, payment is canceled, and the date and reason are recorded.</p><Button type="submit" variant="destructive" size="sm" disabled={busy === membership.id}>Remove member</Button></form></details></div>}
+        </Card>;
+      })}</div>}
+    </AdminScreen>
+  );
+}

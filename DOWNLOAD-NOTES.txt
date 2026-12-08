@@ -1,0 +1,11 @@
+Entrepreneur Power Network Inner Circle — source export
+
+Includes application source, database schema and migrations, automated tests, public icons, CDN asset pointers, and dependency/configuration files.
+
+Excluded: private environment files, live member data, account sessions, repository metadata, installed dependencies, and generated build output.
+
+This is a source-code download, not an offline standalone app. The app requires its connected Lovable Cloud services and environment configuration. CDN asset pointers reference the hosted logo files.
+
+For local development, install Bun, run bun install, configure the environment for your own authorized backend, then run bun run dev. Run automated tests with bun run test.
+
+Database migrations are included for reference and setup; do not replay them against the existing live database.
