@@ -1,10 +1,12 @@
 import { defineConfig } from "drizzle-kit";
 
+// MySQL / MariaDB on Hostinger. Migrations in ./migrations are applied automatically
+// when the server starts (see src/server/db/migrate.ts).
 export default defineConfig({
-  dialect: "postgresql",
-  schema: "./drizzle/schema.ts",
-  out: "./drizzle/migrations",
+  dialect: "mysql",
+  schema: "./src/server/db/schema.ts",
+  out: "./migrations",
   dbCredentials: {
-    url: process.env["LOVABLE_DB_MIGRATION_URL"] ?? "",
+    url: process.env["DATABASE_URL"] ?? "",
   },
 });
