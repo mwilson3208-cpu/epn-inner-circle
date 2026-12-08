@@ -1,45 +1,19 @@
 import { queryOptions } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
-import type { Database } from "@/integrations/supabase/types";
+import { getMe, type Me } from "@/lib/data.functions";
+import type { Database } from "@/lib/db-types";
 
 export type AppRole = Database["public"]["Enums"]["app_role"];
-
-export interface Me {
-  userId: string;
-  email: string;
-  fullName: string;
-  roles: AppRole[];
-  chapterId: string | null;
-  chapterName: string | null;
-  timezone: string;
-}
+export type { Me };
 
 export const meQuery = queryOptions({
   queryKey: ["me"],
   queryFn: async (): Promise<Me | null> => {
-    const { data: u } = await supabase.auth.getUser();
-    if (!u.user) return null;
-    const [roles, profile, membership] = await Promise.all([
-      supabase.from("user_roles").select("role").eq("user_id", u.user.id),
-      supabase.from("profiles").select("full_name").eq("id", u.user.id).maybeSingle(),
-      supabase
-        .from("chapter_memberships")
-        .select("chapter_id, chapters(name, timezone)")
-        .eq("user_id", u.user.id)
-        .eq("status", "active")
-        .maybeSingle(),
-    ]);
-    if (roles.error) throw roles.error;
-    const ch = membership.data?.chapters as { name: string; timezone: string } | null | undefined;
-    return {
-      userId: u.user.id,
-      email: u.user.email ?? "",
-      fullName: profile.data?.full_name || (u.user.user_metadata?.['full_name'] as string) || "",
-      roles: (roles.data ?? []).map((r) => r.role),
-      chapterId: membership.data?.chapter_id ?? null,
-      chapterName: ch?.name ?? null,
-      timezone: ch?.timezone ?? "America/Chicago",
-    };
+    try {
+      return await getMe();
+    } catch {
+      // Not signed in (or the session expired).
+      return null;
+    }
   },
   staleTime: 60_000,
 });

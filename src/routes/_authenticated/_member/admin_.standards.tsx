@@ -2,7 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { rpc } from "@/lib/actions.functions";
+import { getStandardsPage } from "@/lib/data.functions";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
 import { adminProfilesQuery, downloadJson, formatDate, formatLabel, NO_EMAIL_MESSAGE, profileName, throwIfError } from "@/lib/admin";
 import { deleteFormerMemberAccount } from "@/lib/admin.functions";
@@ -15,19 +16,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 
 const standardsQuery = queryOptions({
   queryKey: ["admin", "standards-reports"],
-  queryFn: async () => {
-    const [documents, acceptances, reports, memberships] = await Promise.all([
-      supabase.from("standards_documents").select("*").order("kind").order("version", { ascending: false }),
-      supabase.from("standards_acceptances").select("*").order("accepted_at", { ascending: false }),
-      supabase.from("reports").select("*").order("created_at", { ascending: false }),
-      supabase.from("chapter_memberships").select("*").order("started_at", { ascending: false }),
-    ]);
-    throwIfError(documents.error); throwIfError(acceptances.error); throwIfError(reports.error); throwIfError(memberships.error);
-    const messageIds = (reports.data ?? []).filter((report) => report.target_type === "message" && report.target_id).map((report) => report.target_id!);
-    const { data: messages, error: messageError } = messageIds.length ? await supabase.from("messages").select("id,body,author_id,deleted_at").in("id", messageIds) : { data: [], error: null };
-    throwIfError(messageError);
-    return { documents: documents.data ?? [], acceptances: acceptances.data ?? [], reports: reports.data ?? [], memberships: memberships.data ?? [], messages: messages ?? [] };
-  },
+  queryFn: () => getStandardsPage(),
 });
 
 export const Route = createFileRoute("/_authenticated/_member/admin_/standards")({
@@ -56,7 +45,7 @@ function StandardsAdmin() {
     event.preventDefault();
     const body = String(new FormData(event.currentTarget).get("body") ?? "");
     setBusy(true);
-    const { error } = await supabase.rpc("publish_standard", { _kind: kind, _body: body });
+    const { error } = await rpc("publish_standard", { _kind: kind, _body: body });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     toast.success("New version published. Members must accept it again.");
@@ -68,7 +57,7 @@ function StandardsAdmin() {
     const form = new FormData(event.currentTarget);
     setBusy(true);
     const member = String(form.get("member") ?? "");
-    const { error } = await supabase.rpc("admin_update_report", { _report: reportId, _status: String(form.get("status")) as "new" | "reviewing" | "resolved", _action: String(form.get("action") ?? "none"), ...(member ? { _member: member } : {}) });
+    const { error } = await rpc("admin_update_report", { _report: reportId, _status: String(form.get("status")) as "new" | "reviewing" | "resolved", _action: String(form.get("action") ?? "none"), ...(member ? { _member: member } : {}) });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     toast.success(`Report updated. ${NO_EMAIL_MESSAGE}`);
@@ -77,7 +66,7 @@ function StandardsAdmin() {
 
   async function exportMember(userId: string) {
     setBusy(true);
-    const { data: exportData, error } = await supabase.rpc("export_former_member_data", { _user: userId });
+    const { data: exportData, error } = await rpc("export_former_member_data", { _user: userId });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     downloadJson(`epn-personal-data-${userId}.json`, exportData);

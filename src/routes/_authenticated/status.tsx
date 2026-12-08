@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { signOut as serverSignOut } from "@/lib/auth.functions";
+import { getMyApplication } from "@/lib/data.functions";
 import { Logo } from "@/components/epn/Logo";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,7 +24,7 @@ const LABELS: Record<string, { title: string; body: string }> = {
   under_review: { title: "Under review", body: "Your application is with the chapter's reviewers. Return to this screen for the decision." },
   more_info: { title: "More information requested", body: "The reviewers need a little more from you before they decide." },
   waitlisted: { title: "Waitlisted", body: "The industry seat in that chapter is taken. You are on the waiting list and will be contacted when it opens." },
-  approved: { title: "Approved", body: "Welcome to the Inner Circle. Sign out and back in to continue to onboarding." },
+  approved: { title: "Approved", body: "Welcome to the Inner Circle. Refresh this page to continue to onboarding." },
   declined: { title: "Declined", body: "We are not able to offer membership at this time. Thank you for applying." },
 };
 
@@ -32,24 +33,13 @@ function StatusPage() {
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: ["my-application"],
-    queryFn: async () => {
-      const { data: u } = await supabase.auth.getUser();
-      const { data, error } = await supabase
-        .from("applications")
-        .select("status, info_request, created_at")
-        .eq("user_id", u.user!.id)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (error) throw error;
-      return data;
-    },
+    queryFn: () => getMyApplication(),
   });
 
   async function signOut() {
     await qc.cancelQueries();
     qc.clear();
-    await supabase.auth.signOut();
+    await serverSignOut();
     navigate({ to: "/auth", replace: true });
   }
 

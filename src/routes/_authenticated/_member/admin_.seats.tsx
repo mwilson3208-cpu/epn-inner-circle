@@ -2,7 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { rpc } from "@/lib/actions.functions";
+import { getSeatsPage } from "@/lib/data.functions";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
 import { adminChaptersQuery, adminIndustriesQuery, adminProfilesQuery, formatDate, NO_EMAIL_MESSAGE, profileName, throwIfError } from "@/lib/admin";
 import { validateAdminSearch } from "@/lib/admin-search";
@@ -14,17 +15,7 @@ import { Label } from "@/components/ui/label";
 
 const seatsQuery = (chapter?: string) => queryOptions({
   queryKey: ["admin", "seats", chapter ?? ""],
-  queryFn: async () => {
-    let query = supabase.from("industry_seats").select("*").order("chapter_id");
-    if (chapter) query = query.eq("chapter_id", chapter);
-    const [seats, applications, waitlist] = await Promise.all([
-      query,
-      supabase.from("applications").select("id,full_name,chapter_id,industry_id,status").order("created_at", { ascending: false }),
-      supabase.from("seat_waitlist").select("*, applications(full_name,email)").order("position"),
-    ]);
-    throwIfError(seats.error); throwIfError(applications.error); throwIfError(waitlist.error);
-    return { seats: seats.data ?? [], applications: applications.data ?? [], waitlist: waitlist.data ?? [] };
-  },
+  queryFn: () => getSeatsPage({ data: chapter ? { chapter } : {} }),
 });
 
 export const Route = createFileRoute("/_authenticated/_member/admin_/seats")({
@@ -68,7 +59,7 @@ function SeatsAdmin() {
     setBusy(true);
     const form = new FormData(event.currentTarget);
     const merged = String(form.get("merged_into") ?? "");
-    const { error } = await supabase.rpc("save_industry", { _id: id as string, _name: String(form.get("name") ?? ""), ...(merged ? { _merged_into: merged } : {}) });
+    const { error } = await rpc("save_industry", { _id: id as string, _name: String(form.get("name") ?? ""), ...(merged ? { _merged_into: merged } : {}) });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     await refresh(merged ? "Industries merged." : id ? "Industry renamed." : "Industry added to every chapter.");
@@ -76,7 +67,7 @@ function SeatsAdmin() {
 
   async function release(seatId: string) {
     setBusy(true);
-    const { error } = await supabase.rpc("set_industry_seat", { _seat: seatId, _status: "open" });
+    const { error } = await rpc("set_industry_seat", { _seat: seatId, _status: "open" });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     await refresh(`Seat released and waiting list flagged. ${NO_EMAIL_MESSAGE}`);
@@ -88,7 +79,7 @@ function SeatsAdmin() {
     const until = String(form.get("until") ?? "");
     setBusy(true);
     if (!until) { toast.error("Choose a future hold date."); return; }
-    const { error } = await supabase.rpc("set_industry_seat", { _seat: seatId, _status: "reserved", _application: String(form.get("application") ?? ""), _until: new Date(until).toISOString() });
+    const { error } = await rpc("set_industry_seat", { _seat: seatId, _status: "reserved", _application: String(form.get("application") ?? ""), _until: new Date(until).toISOString() });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     await refresh(`Seat reserved. ${NO_EMAIL_MESSAGE}`);

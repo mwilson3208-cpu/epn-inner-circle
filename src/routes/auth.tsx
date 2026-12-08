@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { useQueryClient } from "@tanstack/react-query";
+import { requestPasswordReset, signIn, signUp } from "@/lib/auth.functions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,10 +22,11 @@ export const Route = createFileRoute("/auth")({
   component: AuthPage,
 });
 
-type Mode = "signin" | "signup" | "forgot" | "check-email";
+type Mode = "signin" | "signup" | "forgot";
 
 function AuthPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [mode, setMode] = useState<Mode>("signin");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,24 +40,17 @@ function AuthPage() {
     const password = String(f.get("password") ?? "");
     try {
       if (mode === "signin") {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        await signIn({ data: { email, password } });
+        queryClient.clear();
         navigate({ to: "/home", replace: true });
       } else if (mode === "signup") {
         const fullName = String(f.get("full_name") ?? "").trim();
-        const { error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: { emailRedirectTo: window.location.origin, data: { full_name: fullName } },
-        });
-        if (error) throw error;
-        setMode("check-email");
+        await signUp({ data: { email, password, fullName } });
+        queryClient.clear();
+        navigate({ to: "/status", replace: true });
       } else if (mode === "forgot") {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/reset-password`,
-        });
-        if (error) throw error;
-        toast.success("Check your email for a link to reset your password.");
+        await requestPasswordReset({ data: { email } });
+        toast.success("If that email has an account, a reset link is on its way. Check your inbox.");
         setMode("signin");
       }
     } catch (err) {
@@ -66,7 +61,7 @@ function AuthPage() {
   }
 
   const title =
-    mode === "signin" ? "Sign in" : mode === "signup" ? "Create your account to apply" : mode === "forgot" ? "Reset your password" : "Confirm your email";
+    mode === "signin" ? "Sign in" : mode === "signup" ? "Create your account to apply" : "Reset your password";
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center px-5 py-10">
@@ -76,16 +71,7 @@ function AuthPage() {
         <h1 className="mt-2 text-2xl">{title}</h1>
         <div className="gold-rule mt-4 mb-6" />
 
-        {mode === "check-email" ? (
-          <div className="space-y-4">
-            <p className="text-muted-foreground">
-              We sent a confirmation link to your email. Open it to finish creating your account, then sign in to submit your application.
-            </p>
-            <Button variant="outline" className="w-full" onClick={() => setMode("signin")}>
-              Back to sign in
-            </Button>
-          </div>
-        ) : (
+        {(
           <form onSubmit={onSubmit} className="space-y-4" noValidate>
             {mode === "signup" && (
               <div className="space-y-2">
@@ -121,7 +107,7 @@ function AuthPage() {
           </form>
         )}
 
-        {mode !== "check-email" && (
+        {(
           <div className="mt-6 space-y-2 text-sm">
             {mode === "signin" && (
               <>

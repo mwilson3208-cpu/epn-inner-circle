@@ -5,7 +5,7 @@ import {
   Home, Users, MessagesSquare, Mail, Target, CalendarDays, HandHelping, Megaphone,
   Menu, User, Bell, Receipt, ScrollText, Flag, LogOut, ShieldCheck,
 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { signOut as serverSignOut } from "@/lib/auth.functions";
 import { meQuery, isLeaderOrAdmin } from "@/lib/session";
 import { Logo, Monogram } from "./Logo";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -55,7 +55,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   async function signOut() {
     await qc.cancelQueries();
     qc.clear();
-    await supabase.auth.signOut();
+    await serverSignOut();
     navigate({ to: "/auth", replace: true });
   }
 

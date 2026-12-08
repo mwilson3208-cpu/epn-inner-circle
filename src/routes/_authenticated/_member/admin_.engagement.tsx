@@ -2,7 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { rpc } from "@/lib/actions.functions";
+import { getEngagementPage } from "@/lib/data.functions";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
 import { adminChaptersQuery, adminProfilesQuery, formatDate, formatLabel, isoDate, profileName, throwIfError } from "@/lib/admin";
 import { validateAdminSearch } from "@/lib/admin-search";
@@ -15,30 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 const engagementQuery = (chapter?: string) => queryOptions({
   queryKey: ["admin", "engagement", chapter ?? ""],
-  queryFn: async () => {
-    let chapterQuery = supabase.from("chapters").select("id");
-    if (chapter) chapterQuery = chapterQuery.eq("id", chapter);
-    const { data: chapterRows, error: chapterError } = await chapterQuery;
-    throwIfError(chapterError);
-    const chapterIds = (chapterRows ?? []).map((item) => item.id);
-    const engagementResults = await Promise.all(chapterIds.map((id) => supabase.rpc("admin_engagement", { _chapter: id })));
-    engagementResults.forEach((result) => throwIfError(result.error));
-    let eventQuery = supabase.from("events").select("*").order("starts_at", { ascending: false });
-    if (chapter) eventQuery = eventQuery.eq("chapter_id", chapter); else eventQuery = eventQuery.in("chapter_id", chapterIds.length ? chapterIds : ["00000000-0000-0000-0000-000000000000"]);
-    let membershipQuery = supabase.from("chapter_memberships").select("*").eq("status", "active");
-    if (chapter) membershipQuery = membershipQuery.eq("chapter_id", chapter);
-    let followupQuery = supabase.from("follow_up_notes").select("*").order("note_date", { ascending: false });
-    if (chapter) followupQuery = followupQuery.eq("chapter_id", chapter);
-    const [events, memberships, settings, followups] = await Promise.all([eventQuery, membershipQuery, supabase.from("app_settings").select("value").eq("key", "follow_up_thresholds").maybeSingle(), followupQuery]);
-    throwIfError(events.error); throwIfError(memberships.error); throwIfError(settings.error); throwIfError(followups.error);
-    const eventIds = (events.data ?? []).map((event) => event.id);
-    const [rsvps, attendance] = await Promise.all([
-      eventIds.length ? supabase.from("event_rsvps").select("*").in("event_id", eventIds) : Promise.resolve({ data: [], error: null }),
-      eventIds.length ? supabase.from("event_attendance").select("*").in("event_id", eventIds) : Promise.resolve({ data: [], error: null }),
-    ]);
-    throwIfError(rsvps.error); throwIfError(attendance.error);
-    return { engagement: engagementResults.flatMap((result) => result.data ?? []), events: events.data ?? [], memberships: memberships.data ?? [], settings: settings.data, followups: followups.data ?? [], rsvps: rsvps.data ?? [], attendance: attendance.data ?? [] };
-  },
+  queryFn: () => getEngagementPage({ data: chapter ? { chapter } : {} }),
 });
 
 export const Route = createFileRoute("/_authenticated/_member/admin_/engagement")({
@@ -72,7 +50,7 @@ function EngagementAdmin() {
   async function markAttendance(userId: string, status: string) {
     if (!selectedEvent || !status) return;
     setBusy(true);
-    const { error } = await supabase.rpc("mark_event_attendance", { _event: selectedEvent.id, _user: userId, _status: status as "present" | "absent" | "excused" });
+    const { error } = await rpc("mark_event_attendance", { _event: selectedEvent.id, _user: userId, _status: status as "present" | "absent" | "excused" });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     toast.success("Attendance saved.");
@@ -83,7 +61,7 @@ function EngagementAdmin() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setBusy(true);
-    const { error } = await supabase.rpc("save_follow_up_settings", { _days_without_signin: Number(form.get("days")), _missed_checkins: Number(form.get("checkins")), _missed_meetings: Number(form.get("meetings")) });
+    const { error } = await rpc("save_follow_up_settings", { _days_without_signin: Number(form.get("days")), _missed_checkins: Number(form.get("checkins")), _missed_meetings: Number(form.get("meetings")) });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     toast.success("Follow-up thresholds saved.");
@@ -95,7 +73,7 @@ function EngagementAdmin() {
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     setBusy(true);
-    const { error } = await supabase.rpc("add_follow_up_note", { _chapter: String(form.get("chapter")), _member: String(form.get("member")), _date: String(form.get("date")), _outcome: String(form.get("outcome") ?? ""), _note: String(form.get("note") ?? "") });
+    const { error } = await rpc("add_follow_up_note", { _chapter: String(form.get("chapter")), _member: String(form.get("member")), _date: String(form.get("date")), _outcome: String(form.get("outcome") ?? ""), _note: String(form.get("note") ?? "") });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     formElement.reset();

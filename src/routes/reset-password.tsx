@@ -1,13 +1,16 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { resetPassword } from "@/lib/auth.functions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/epn/Logo";
 
 export const Route = createFileRoute("/reset-password")({
+  validateSearch: z.object({ token: z.string().optional() }),
   head: () => ({
     meta: [
       { title: "Set a new password | EPN Inner Circle" },
@@ -23,6 +26,8 @@ export const Route = createFileRoute("/reset-password")({
 
 function ResetPassword() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { token } = Route.useSearch();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,11 +36,29 @@ function ResetPassword() {
     const password = String(new FormData(e.currentTarget).get("password") ?? "");
     setBusy(true);
     setError(null);
-    const { error } = await supabase.auth.updateUser({ password });
+    try {
+      await resetPassword({ data: { token: token ?? "", password } });
+    } catch (err) {
+      setBusy(false);
+      return setError(err instanceof Error ? err.message : "Something went wrong. Try again.");
+    }
     setBusy(false);
-    if (error) return setError(error.message);
+    queryClient.clear();
     toast.success("Your password has been updated.");
     navigate({ to: "/home", replace: true });
+  }
+
+  if (!token) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center px-5 py-10">
+        <Logo width={260} />
+        <div className="mt-8 w-full max-w-sm space-y-4 rounded-xl border border-border bg-card p-6">
+          <h1 className="text-2xl">This link is not complete</h1>
+          <p className="text-muted-foreground">Open the link from your email again, or ask for a new one from the sign-in page.</p>
+          <Button className="w-full" asChild><Link to="/auth">Back to sign in</Link></Button>
+        </div>
+      </main>
+    );
   }
 
   return (

@@ -2,7 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { rpc } from "@/lib/actions.functions";
 import { meQuery, isLeaderOrAdmin } from "@/lib/session";
 import { PageHeader, Card } from "@/components/epn/Section";
 import { AdminLinkCard } from "@/components/epn/Admin";
@@ -50,7 +50,7 @@ function AdminPage() {
 
   async function removeDemo() {
     setBusy(true);
-    const { error } = await supabase.rpc("remove_demo_data");
+    const { error } = await rpc("remove_demo_data");
     setBusy(false);
     if (error) {
       toast.error(error.message);

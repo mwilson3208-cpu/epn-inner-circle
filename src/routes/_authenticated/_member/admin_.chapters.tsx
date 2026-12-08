@@ -3,7 +3,8 @@ import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-
 import { useState, type FormEvent } from "react";
 import { Pencil, X } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { rpc } from "@/lib/actions.functions";
+import { getChapterLeaders, getChapterMembershipSummary } from "@/lib/data.functions";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
 import { adminChaptersQuery, adminProfilesQuery, formatLabel, formatMoney, throwIfError, type Chapter } from "@/lib/admin";
 import { AdminError, AdminLoading, AdminScreen, selectClass, StatusBadge } from "@/components/epn/Admin";
@@ -14,20 +15,12 @@ import { Label } from "@/components/ui/label";
 
 const leadersQuery = queryOptions({
   queryKey: ["admin", "chapter-leaders"],
-  queryFn: async () => {
-    const { data, error } = await supabase.from("chapter_leaders").select("*");
-    throwIfError(error);
-    return data ?? [];
-  },
+  queryFn: () => getChapterLeaders(),
 });
 
 const chapterMembershipsQuery = queryOptions({
   queryKey: ["admin", "chapter-membership-options"],
-  queryFn: async () => {
-    const { data, error } = await supabase.from("chapter_memberships").select("user_id,chapter_id,status");
-    throwIfError(error);
-    return data ?? [];
-  },
+  queryFn: () => getChapterMembershipSummary(),
 });
 
 export const Route = createFileRoute("/_authenticated/_member/admin_/chapters")({
@@ -62,7 +55,7 @@ function ChaptersAdmin() {
     const form = new FormData(event.currentTarget);
     const priceValue = String(form.get("price") ?? "");
     const price = (priceValue === "" ? null : Math.round(Number(priceValue) * 100)) as number;
-    const { error } = await supabase.rpc("save_chapter", {
+    const { error } = await rpc("save_chapter", {
       _id: (chapter?.id ?? null) as string,
       _name: String(form.get("name") ?? ""), _area: String(form.get("area") ?? ""),
       _status: String(form.get("status") ?? "forming") as Chapter["status"],
@@ -82,7 +75,7 @@ function ChaptersAdmin() {
     const user = userId ?? String(new FormData(event.currentTarget).get("user") ?? "");
     if (!user) return;
     setBusy(true);
-    const { error } = await supabase.rpc("admin_set_role", { _user: user, _role: "chapter_leader", _assign: assign, _chapter: chapterId });
+    const { error } = await rpc("admin_set_role", { _user: user, _role: "chapter_leader", _assign: assign, _chapter: chapterId });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     toast.success(assign ? "Chapter Leader assigned." : "Chapter Leader removed.");

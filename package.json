@@ -1,17 +1,20 @@
 {
-  "name": "tanstack_start_ts",
+  "name": "epn-inner-circle",
   "private": true,
   "sideEffects": false,
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build",
+    "build": "NITRO_PRESET=node-server vite build && node scripts/copy-migrations.mjs",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "start": "node .output/server/index.mjs",
+    "db:generate": "drizzle-kit generate",
+    "test:db": "vitest run --config vitest.db.config.ts"
   },
   "overrides": {
     "rolldown": "1.2.1"
@@ -102,5 +105,8 @@
     "typescript-eslint": "^8.56.1",
     "vite": "8.1.5",
     "vitest": "^4.1.10"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

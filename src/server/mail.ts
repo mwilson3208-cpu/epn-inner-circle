@@ -1,7 +1,7 @@
 // Outgoing email through the Hostinger mailbox (SMTP). Settings come from environment variables.
 import nodemailer from "nodemailer";
 
-let transport: nodemailer.Transporter | undefined;
+let transport: ReturnType<typeof nodemailer.createTransport> | undefined;
 
 export function mailConfigured(): boolean {
   return !!(process.env["SMTP_HOST"] && process.env["SMTP_USER"] && process.env["SMTP_PASS"]);

@@ -2,7 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { rpc } from "@/lib/actions.functions";
+import { getRolesPage } from "@/lib/data.functions";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
 import { adminChaptersQuery, adminProfilesQuery, formatDate, formatLabel, profileName, throwIfError } from "@/lib/admin";
 import { AdminError, AdminLoading, AdminScreen, selectClass, StatusBadge } from "@/components/epn/Admin";
@@ -12,15 +13,7 @@ import { Label } from "@/components/ui/label";
 
 const rolesQuery = queryOptions({
   queryKey: ["admin", "roles-audit"],
-  queryFn: async () => {
-    const [roles, leaders, audit] = await Promise.all([
-      supabase.from("user_roles").select("*"),
-      supabase.from("chapter_leaders").select("*"),
-      supabase.from("audit_log").select("*").order("created_at", { ascending: false }).limit(200),
-    ]);
-    throwIfError(roles.error); throwIfError(leaders.error); throwIfError(audit.error);
-    return { roles: roles.data ?? [], leaders: leaders.data ?? [], audit: audit.data ?? [] };
-  },
+  queryFn: () => getRolesPage(),
 });
 
 export const Route = createFileRoute("/_authenticated/_member/admin_/roles")({
@@ -47,7 +40,7 @@ function RolesAdmin() {
 
   async function setRole(userId: string, role: "chapter_leader" | "epn_admin", assign: boolean, chapterId?: string) {
     setBusy(true);
-    const { error } = await supabase.rpc("admin_set_role", { _user: userId, _role: role, _assign: assign, ...(chapterId ? { _chapter: chapterId } : {}) });
+    const { error } = await rpc("admin_set_role", { _user: userId, _role: role, _assign: assign, ...(chapterId ? { _chapter: chapterId } : {}) });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     toast.success(assign ? "Role assigned." : "Role removed.");

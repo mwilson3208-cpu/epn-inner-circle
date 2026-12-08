@@ -14,7 +14,7 @@ export async function tooManyAttempts(
   const [row] = await db
     .select({ n: sql<number>`count(*)` })
     .from(authAttempts)
-    .where(and(eq(authAttempts.kind, kind), eq(authAttempts.key, key.toLowerCase()), gt(authAttempts.createdAt, since)));
+    .where(and(eq(authAttempts.kind, kind), eq(authAttempts.key, key.toLowerCase()), gt(authAttempts.created_at, since)));
   return Number(row?.n ?? 0) >= max;
 }
 
@@ -22,7 +22,7 @@ export async function recordAttempt(db: DB, kind: string, key: string) {
   await db.insert(authAttempts).values({ kind, key: key.toLowerCase() });
   // keep the table small
   if (Math.random() < 0.05) {
-    await db.delete(authAttempts).where(lt(authAttempts.createdAt, new Date(Date.now() - 24 * 3600_000)));
+    await db.delete(authAttempts).where(lt(authAttempts.created_at, new Date(Date.now() - 24 * 3600_000)));
   }
 }
 

@@ -2,7 +2,8 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { rpc } from "@/lib/actions.functions";
+import { getApplicationsPage } from "@/lib/data.functions";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
 import { adminChaptersQuery, adminProfilesQuery, formatDate, formatLabel, NO_EMAIL_MESSAGE, throwIfError } from "@/lib/admin";
 import { validateAdminSearch } from "@/lib/admin-search";
@@ -15,23 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 const applicationsQuery = (chapter?: string, status?: string) => queryOptions({
   queryKey: ["admin", "applications", chapter ?? "", status ?? ""],
-  queryFn: async () => {
-    let query = supabase.from("applications").select("*, chapters(name), industries(name)").order("created_at", { ascending: false });
-    if (chapter) query = query.eq("chapter_id", chapter);
-    if (status) query = query.eq("status", status as "under_review" | "more_info" | "waitlisted" | "approved" | "declined");
-    const { data: applications, error } = await query;
-    throwIfError(error);
-    const ids = (applications ?? []).map((application) => application.id);
-    const chapterIds = [...new Set((applications ?? []).map((application) => application.chapter_id).filter(Boolean))] as string[];
-    const [seats, decisions, notes, templates] = await Promise.all([
-      chapterIds.length ? supabase.from("industry_seats").select("*").in("chapter_id", chapterIds) : Promise.resolve({ data: [], error: null }),
-      ids.length ? supabase.from("application_decisions").select("*").in("application_id", ids).order("created_at", { ascending: false }) : Promise.resolve({ data: [], error: null }),
-      ids.length ? supabase.from("application_notes").select("*").in("application_id", ids).order("created_at", { ascending: false }) : Promise.resolve({ data: [], error: null }),
-      supabase.from("email_templates").select("*").order("key"),
-    ]);
-    throwIfError(seats.error); throwIfError(decisions.error); throwIfError(notes.error); throwIfError(templates.error);
-    return { applications: applications ?? [], seats: seats.data ?? [], decisions: decisions.data ?? [], notes: notes.data ?? [], templates: templates.data ?? [] };
-  },
+  queryFn: () => getApplicationsPage({ data: { ...(chapter ? { chapter } : {}), ...(status ? { status: status as "under_review" } : {}) } }),
 });
 
 export const Route = createFileRoute("/_authenticated/_member/admin_/applications")({
@@ -75,7 +60,7 @@ function ApplicationsAdmin() {
   async function decide(applicationId: string, decision: "approved" | "waitlisted" | "declined" | "more_info") {
     setBusy(`${applicationId}:${decision}`);
     const note = notes[applicationId]?.trim();
-    const { error } = await supabase.rpc("review_application", { _application: applicationId, _decision: decision, ...(note ? { _note: note } : {}) });
+    const { error } = await rpc("review_application", { _application: applicationId, _decision: decision, ...(note ? { _note: note } : {}) });
     setBusy(null);
     if (error) { toast.error(error.message); return; }
     setNotes((current) => ({ ...current, [applicationId]: "" }));
@@ -89,7 +74,7 @@ function ApplicationsAdmin() {
     const body = String(new FormData(formElement).get("body") ?? "").trim();
     if (!body) return;
     setBusy(`note:${applicationId}`);
-    const { error } = await supabase.rpc("add_application_note", { _application: applicationId, _body: body });
+    const { error } = await rpc("add_application_note", { _application: applicationId, _body: body });
     setBusy(null);
     if (error) { toast.error(error.message); return; }
     formElement.reset();
@@ -100,7 +85,7 @@ function ApplicationsAdmin() {
   async function saveTemplate(event: FormEvent<HTMLFormElement>, key: string) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const { error } = await supabase.rpc("save_email_template", { _key: key, _subject: String(form.get("subject") ?? ""), _body: String(form.get("body") ?? "") });
+    const { error } = await rpc("save_email_template", { _key: key, _subject: String(form.get("subject") ?? ""), _body: String(form.get("body") ?? "") });
     if (error) { toast.error(error.message); return; }
     toast.success("Email template saved. No email was sent.");
     await qc.invalidateQueries({ queryKey: ["admin"] });

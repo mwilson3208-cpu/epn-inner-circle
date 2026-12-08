@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { getApplyOptions, submitApplication } from "@/lib/data.functions";
 import { meQuery } from "@/lib/session";
 import { Logo } from "@/components/epn/Logo";
 import { Button } from "@/components/ui/button";
@@ -14,15 +14,7 @@ import { throwIfError } from "@/lib/admin";
 
 const applyOptionsQuery = queryOptions({
   queryKey: ["apply", "options"],
-  queryFn: async () => {
-    const [chapters, industries] = await Promise.all([
-      supabase.rpc("application_chapter_options"),
-      supabase.from("industries").select("id,name").eq("is_active", true).order("name"),
-    ]);
-    throwIfError(chapters.error);
-    throwIfError(industries.error);
-    return { chapters: chapters.data ?? [], industries: industries.data ?? [] };
-  },
+  queryFn: () => getApplyOptions(),
 });
 
 export const Route = createFileRoute("/_authenticated/apply")({
@@ -68,19 +60,19 @@ function ApplyPage() {
       setBusy(false);
       return;
     }
-    const { error: insertError } = await supabase.from("applications").insert({
-      user_id: me!.userId,
+    let insertError: { message: string } | null = null;
+    await submitApplication({ data: {
       full_name: String(form.get("full_name") ?? "").trim(),
       email: String(form.get("email") ?? "").trim(),
       phone: String(form.get("phone") ?? "").trim(),
       business_name: String(form.get("business_name") ?? "").trim(),
       website: String(form.get("website") ?? "").trim() || null,
-      industry_id: industry === "other" ? null : industry,
+      industry_id: industry === "other" ? null : industry || null,
       industry_other: industry === "other" ? other : null,
       city: String(form.get("city") ?? "").trim(),
-      years_in_business: Number.isFinite(years) ? years : null,
+      years_in_business: Number.isFinite(years) && String(form.get("years_in_business") ?? "") !== "" ? years : null,
       owns_business: true,
-      chapter_id: String(form.get("chapter_id") ?? ""),
+      chapter_id: String(form.get("chapter_id") ?? "") || null,
       wants: String(form.get("wants") ?? "").trim(),
       contributes: String(form.get("contributes") ?? "").trim(),
       referred_by: String(form.get("referred_by") ?? "").trim() || null,
@@ -88,10 +80,12 @@ function ApplyPage() {
       confirm_not_mlm: true,
       confirm_confidential: true,
       confirm_standards: true,
+    } }).catch((err: unknown) => {
+      insertError = { message: err instanceof Error ? err.message : "Something went wrong. Try again." };
     });
     setBusy(false);
     if (insertError) {
-      setError(insertError.message);
+      setError((insertError as { message: string }).message);
       return;
     }
     await navigate({ to: "/status" });

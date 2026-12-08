@@ -2,7 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { rpc } from "@/lib/actions.functions";
+import { getPaymentsPage } from "@/lib/data.functions";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
 import { adminChaptersQuery, adminProfilesQuery, formatDate, formatLabel, formatMoney, isoDate, throwIfError } from "@/lib/admin";
 import { validateAdminSearch } from "@/lib/admin-search";
@@ -15,16 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 const paymentsQuery = (chapter?: string) => queryOptions({
   queryKey: ["admin", "payments", chapter ?? ""],
-  queryFn: async () => {
-    let membershipsQuery = supabase.from("chapter_memberships").select("*").order("started_at", { ascending: false });
-    if (chapter) membershipsQuery = membershipsQuery.eq("chapter_id", chapter);
-    const { data: memberships, error } = await membershipsQuery;
-    throwIfError(error);
-    const ids = (memberships ?? []).map((membership) => membership.id);
-    const { data: payments, error: paymentError } = ids.length ? await supabase.from("payment_records").select("*").in("membership_id", ids).order("paid_on", { ascending: false }) : { data: [], error: null };
-    throwIfError(paymentError);
-    return { memberships: memberships ?? [], payments: payments ?? [] };
-  },
+  queryFn: () => getPaymentsPage({ data: chapter ? { chapter } : {} }),
 });
 
 export const Route = createFileRoute("/_authenticated/_member/admin_/payments")({
@@ -56,7 +48,7 @@ function PaymentsAdmin() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setBusy(true);
-    const { error } = await supabase.rpc("admin_set_payment", { _membership: membershipId, _status: String(form.get("status")) as "active" | "past_due" | "canceled" | "paused" | "complimentary", _renewal: (String(form.get("renewal")) || null) as string });
+    const { error } = await rpc("admin_set_payment", { _membership: membershipId, _status: String(form.get("status")) as "active" | "past_due" | "canceled" | "paused" | "complimentary", _renewal: (String(form.get("renewal")) || null) as string });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     toast.success("Payment status and renewal date saved.");
@@ -68,7 +60,7 @@ function PaymentsAdmin() {
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     setBusy(true);
-    const { error } = await supabase.rpc("admin_record_payment", { _membership: membershipId, _amount_cents: Math.round(Number(form.get("amount")) * 100), _paid_on: String(form.get("paid_on")), _method: String(form.get("method") ?? ""), _note: String(form.get("note") ?? "") });
+    const { error } = await rpc("admin_record_payment", { _membership: membershipId, _amount_cents: Math.round(Number(form.get("amount")) * 100), _paid_on: String(form.get("paid_on")), _method: String(form.get("method") ?? ""), _note: String(form.get("note") ?? "") });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     formElement.reset();

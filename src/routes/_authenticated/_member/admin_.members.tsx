@@ -2,7 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { rpc } from "@/lib/actions.functions";
+import { getMembersPage } from "@/lib/data.functions";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
 import { adminChaptersQuery, adminIndustriesQuery, adminProfilesQuery, formatDate, NO_EMAIL_MESSAGE, throwIfError } from "@/lib/admin";
 import { createMemberAccount } from "@/lib/admin.functions";
@@ -18,17 +19,7 @@ import { MemberCsvImport } from "@/components/epn/MemberCsvImport";
 
 const membershipsQuery = (chapter?: string) => queryOptions({
   queryKey: ["admin", "memberships", chapter ?? ""],
-  queryFn: async () => {
-    let query = supabase.from("chapter_memberships").select("*").order("started_at", { ascending: false });
-    if (chapter) query = query.eq("chapter_id", chapter);
-    const [memberships, seats, leaders] = await Promise.all([
-      query,
-      supabase.from("industry_seats").select("*"),
-      supabase.from("chapter_leaders").select("*"),
-    ]);
-    throwIfError(memberships.error); throwIfError(seats.error); throwIfError(leaders.error);
-    return { memberships: memberships.data ?? [], seats: seats.data ?? [], leaders: leaders.data ?? [] };
-  },
+  queryFn: () => getMembersPage({ data: chapter ? { chapter } : {} }),
 });
 
 export const Route = createFileRoute("/_authenticated/_member/admin_/members")({
@@ -80,7 +71,7 @@ function MembersAdmin() {
 
   async function setStatus(membershipId: string, status: "active" | "paused") {
     setBusy(membershipId);
-    const { error } = await supabase.rpc("admin_set_membership", { _membership: membershipId, _status: status });
+    const { error } = await rpc("admin_set_membership", { _membership: membershipId, _status: status });
     setBusy(null);
     if (error) { toast.error(error.message); return; }
     toast.success(status === "paused" ? "Membership paused." : "Membership resumed.");
@@ -91,7 +82,7 @@ function MembersAdmin() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setBusy(membershipId);
-    const { error } = await supabase.rpc("admin_move_member", { _membership: membershipId, _to_chapter: String(form.get("to_chapter") ?? ""), _to_industry: String(form.get("to_industry") ?? "") });
+    const { error } = await rpc("admin_move_member", { _membership: membershipId, _to_chapter: String(form.get("to_chapter") ?? ""), _to_industry: String(form.get("to_industry") ?? "") });
     setBusy(null);
     if (error) { toast.error(error.message); return; }
     toast.success("Member moved. Their former seat was released.");
@@ -102,7 +93,7 @@ function MembersAdmin() {
     event.preventDefault();
     const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
     setBusy(membershipId);
-    const { error } = await supabase.rpc("admin_remove_member", { _membership: membershipId, _reason: reason });
+    const { error } = await rpc("admin_remove_member", { _membership: membershipId, _reason: reason });
     setBusy(null);
     if (error) { toast.error(error.message); return; }
     toast.success(`Member removed and access ended. ${NO_EMAIL_MESSAGE}`);

@@ -2,7 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { rpc } from "@/lib/actions.functions";
+import { getPartnersPage } from "@/lib/data.functions";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
 import { adminChaptersQuery, adminProfilesQuery, defaultQuarter, formatDate, NO_EMAIL_MESSAGE, profileName, suggestPairings, throwIfError } from "@/lib/admin";
 import { validateAdminSearch } from "@/lib/admin-search";
@@ -14,16 +15,7 @@ import { Label } from "@/components/ui/label";
 
 const partnerQuery = (chapter?: string) => queryOptions({
   queryKey: ["admin", "partners", chapter ?? ""],
-  queryFn: async () => {
-    const [periods, pairings, pairingMembers, memberships] = await Promise.all([
-      chapter ? supabase.from("partner_periods").select("*").eq("chapter_id", chapter).order("starts_on", { ascending: false }) : supabase.from("partner_periods").select("*").order("starts_on", { ascending: false }),
-      chapter ? supabase.from("partner_pairings").select("*").eq("chapter_id", chapter).order("started_at", { ascending: false }) : supabase.from("partner_pairings").select("*").order("started_at", { ascending: false }),
-      supabase.from("partner_pairing_members").select("*"),
-      chapter ? supabase.from("chapter_memberships").select("*").eq("chapter_id", chapter).eq("status", "active") : supabase.from("chapter_memberships").select("*").eq("status", "active"),
-    ]);
-    throwIfError(periods.error); throwIfError(pairings.error); throwIfError(pairingMembers.error); throwIfError(memberships.error);
-    return { periods: periods.data ?? [], pairings: pairings.data ?? [], pairingMembers: pairingMembers.data ?? [], memberships: memberships.data ?? [] };
-  },
+  queryFn: () => getPartnersPage({ data: chapter ? { chapter } : {} }),
 });
 
 export const Route = createFileRoute("/_authenticated/_member/admin_/partners")({
@@ -76,7 +68,7 @@ function PartnersAdmin() {
   async function saveDraft() {
     if (!search.chapter || draft.length === 0) return;
     setBusy(true);
-    const { error } = await supabase.rpc("create_partner_period", { _chapter: search.chapter, _starts: starts, _ends: ends, _groups: draft });
+    const { error } = await rpc("create_partner_period", { _chapter: search.chapter, _starts: starts, _ends: ends, _groups: draft });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     setDraft([]);
@@ -86,7 +78,7 @@ function PartnersAdmin() {
 
   async function confirm(periodId: string) {
     setBusy(true);
-    const { error } = await supabase.rpc("confirm_partner_period", { _period: periodId });
+    const { error } = await rpc("confirm_partner_period", { _period: periodId });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
     toast.success(`Rotation confirmed and now active. ${NO_EMAIL_MESSAGE}`);

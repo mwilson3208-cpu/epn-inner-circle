@@ -1,13 +1,13 @@
 import { queryOptions } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
-import type { Database } from "@/integrations/supabase/types";
+import type { Database } from "@/lib/db-types";
+import { getAdminChapters, getAdminIndustries, getAdminProfiles } from "@/lib/data.functions";
 
 export type Chapter = Database["public"]["Tables"]["chapters"]["Row"];
 export type Profile = Database["public"]["Tables"]["profiles"]["Row"];
 export type Membership = Database["public"]["Tables"]["chapter_memberships"]["Row"];
 export type AppRole = Database["public"]["Enums"]["app_role"];
 
-export const NO_EMAIL_MESSAGE = "Saved. No email was sent because email is not configured.";
+export const NO_EMAIL_MESSAGE = "Saved. No email was sent.";
 
 export function throwIfError(error: { message: string } | null) {
   if (error) throw new Error(error.message);
@@ -15,29 +15,17 @@ export function throwIfError(error: { message: string } | null) {
 
 export const adminChaptersQuery = queryOptions({
   queryKey: ["admin", "chapters"],
-  queryFn: async () => {
-    const { data, error } = await supabase.from("chapters").select("*").order("name");
-    throwIfError(error);
-    return data ?? [];
-  },
+  queryFn: () => getAdminChapters(),
 });
 
 export const adminProfilesQuery = queryOptions({
   queryKey: ["admin", "profiles"],
-  queryFn: async () => {
-    const { data, error } = await supabase.from("profiles").select("*").order("full_name");
-    throwIfError(error);
-    return data ?? [];
-  },
+  queryFn: () => getAdminProfiles(),
 });
 
 export const adminIndustriesQuery = queryOptions({
   queryKey: ["admin", "industries"],
-  queryFn: async () => {
-    const { data, error } = await supabase.from("industries").select("*").order("name");
-    throwIfError(error);
-    return data ?? [];
-  },
+  queryFn: () => getAdminIndustries(),
 });
 
 export function formatLabel(value: string | null | undefined) {

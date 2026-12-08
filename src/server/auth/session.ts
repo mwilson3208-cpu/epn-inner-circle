@@ -30,10 +30,10 @@ function cookieOptions(expires: Date) {
 export async function startSession(db: DB, userId: string) {
   const token = newToken();
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400_000);
-  await db.insert(sessions).values({ id: hashToken(token), userId, expiresAt });
-  await db.update(users).set({ lastSignInAt: new Date() }).where(eq(users.id, userId));
+  await db.insert(sessions).values({ id: hashToken(token), user_id: userId, expires_at: expiresAt });
+  await db.update(users).set({ last_sign_in_at: new Date() }).where(eq(users.id, userId));
   setCookie(SESSION_COOKIE, token, cookieOptions(expiresAt));
-  if (Math.random() < 0.05) await db.delete(sessions).where(lt(sessions.expiresAt, new Date()));
+  if (Math.random() < 0.05) await db.delete(sessions).where(lt(sessions.expires_at, new Date()));
 }
 
 export async function endSession(db: DB) {
@@ -43,18 +43,18 @@ export async function endSession(db: DB) {
 }
 
 export async function endAllSessions(db: DB, userId: string) {
-  await db.delete(sessions).where(eq(sessions.userId, userId));
+  await db.delete(sessions).where(eq(sessions.user_id, userId));
 }
 
 export async function loadUser(db: DB, userId: string): Promise<SessionUser | null> {
   const [u] = await db.select().from(users).where(eq(users.id, userId));
   if (!u) return null;
-  const roles = await db.select({ role: userRoles.role }).from(userRoles).where(eq(userRoles.userId, userId));
+  const roles = await db.select({ role: userRoles.role }).from(userRoles).where(eq(userRoles.user_id, userId));
   return {
     id: u.id,
     email: u.email,
-    fullName: u.fullName,
-    mustResetPassword: u.mustResetPassword,
+    fullName: u.full_name,
+    mustResetPassword: u.must_reset_password,
     roles: roles.map((r) => r.role),
   };
 }
@@ -63,9 +63,9 @@ export async function currentUser(db: DB): Promise<SessionUser | null> {
   const token = getCookie(SESSION_COOKIE);
   if (!token) return null;
   const [s] = await db
-    .select({ userId: sessions.userId })
+    .select({ userId: sessions.user_id })
     .from(sessions)
-    .where(and(eq(sessions.id, hashToken(token)), gt(sessions.expiresAt, new Date())));
+    .where(and(eq(sessions.id, hashToken(token)), gt(sessions.expires_at, new Date())));
   if (!s) return null;
   return loadUser(db, s.userId);
 }
