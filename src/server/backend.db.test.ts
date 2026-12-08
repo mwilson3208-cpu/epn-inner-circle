@@ -1,0 +1,254 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { and, eq, sql } from "drizzle-orm";
+import mysql from "mysql2/promise";
+
+const url = process.env["TEST_DATABASE_URL"];
+if (!url) throw new Error("Set TEST_DATABASE_URL to an empty test database");
+process.env["DATABASE_URL"] = url;
+
+const { getDb, closeDb } = await import("./db");
+const { runMigrations } = await import("./db/migrate");
+const s = await import("./db/schema");
+const { createAccount } = await import("./accounts");
+const { createMemberAccountCore, checkImportEmailsCore } = await import("./members");
+const act = await import("./actions");
+const { hashPassword, verifyPassword } = await import("./auth/password");
+
+const db = getDb();
+let chapterA: string;
+let chapterB: string;
+let banking: string;
+let dental: string;
+let admin: string;
+
+async function resetDatabase() {
+  const conn = await mysql.createConnection({ uri: url! });
+  const [rows] = await conn.query("SHOW TABLES");
+  await conn.query("SET FOREIGN_KEY_CHECKS=0");
+  for (const r of rows as Record<string, string>[]) await conn.query(`DROP TABLE \`${Object.values(r)[0]}\``);
+  await conn.query("SET FOREIGN_KEY_CHECKS=1");
+  await conn.end();
+}
+
+async function seatOf(chapter: string, industry: string) {
+  const [seat] = await db
+    .select()
+    .from(s.industrySeats)
+    .where(and(eq(s.industrySeats.chapter_id, chapter), eq(s.industrySeats.industry_id, industry)));
+  return seat!;
+}
+
+async function makeLeader(chapter: string, email: string) {
+  const id = await createAccount(db, { email, fullName: email, password: "password123" });
+  const industry = (await db.select().from(s.industries).where(eq(s.industries.name, "Dental")))[0]!.id;
+  await db.transaction((tx) => act.adminAssignMember(tx, admin, { _user: id, _chapter: chapter, _industry: industry }));
+  await db.transaction((tx) => act.adminSetRole(tx, admin, { _user: id, _role: "chapter_leader", _assign: true, _chapter: chapter }));
+  return id;
+}
+
+beforeAll(async () => {
+  await resetDatabase();
+  await runMigrations(url);
+  admin = await createAccount(db, { email: "success@entrepreneurpowernetwork.com", fullName: "Founder", password: "password123" });
+  chapterA = (await db.select().from(s.chapters))[0]!.id;
+  chapterB = await db.transaction((tx) =>
+    act.saveChapter(tx, admin, {
+      _id: null, _name: "McAllen", _area: null, _status: "open", _schedule: null, _location: null,
+      _timezone: "America/Chicago", _capacity: 30, _price_cents: null, _billing_period: null,
+    }),
+  );
+  banking = (await db.select().from(s.industries).where(eq(s.industries.name, "Banking")))[0]!.id;
+  dental = (await db.select().from(s.industries).where(eq(s.industries.name, "Dental")))[0]!.id;
+});
+
+afterAll(async () => {
+  await closeDb();
+});
+
+describe("setup", () => {
+  it("seeds 30 industries and gives each new chapter a full seat map and chat", async () => {
+    const seatsB = await db.select().from(s.industrySeats).where(eq(s.industrySeats.chapter_id, chapterB));
+    expect(seatsB).toHaveLength(30);
+    const chats = await db.select().from(s.conversations).where(eq(s.conversations.chapter_id, chapterB));
+    expect(chats).toHaveLength(1);
+  });
+  it("makes the founder email an administrator and other sign-ups applicants", async () => {
+    const roles = await db.select().from(s.userRoles).where(eq(s.userRoles.user_id, admin));
+    expect(roles.map((r) => r.role).sort()).toEqual(["epn_admin", "member"]);
+    const other = await createAccount(db, { email: "someone@example.com", fullName: "Someone", password: "password123" });
+    const otherRoles = await db.select().from(s.userRoles).where(eq(s.userRoles.user_id, other));
+    expect(otherRoles.map((r) => r.role)).toEqual(["applicant"]);
+  });
+  it("rejects a second account with the same email in any letter case", async () => {
+    await expect(createAccount(db, { email: "SOMEONE@example.com", fullName: "x", password: "password123" })).rejects.toThrow("already exists");
+  });
+});
+
+describe("passwords", () => {
+  it("verifies the right password and rejects the wrong one", async () => {
+    const hash = await hashPassword("correct horse");
+    expect(await verifyPassword("correct horse", hash)).toBe(true);
+    expect(await verifyPassword("wrong horse", hash)).toBe(false);
+    expect(hash).not.toContain("correct horse");
+  });
+});
+
+describe("member creation seat protections", () => {
+  it("requires the new industry name", async () => {
+    await expect(
+      createMemberAccountCore(db, admin, { email: "a1@example.com", fullName: "A1", chapterId: chapterA, industryId: "", newIndustryName: "   " }),
+    ).rejects.toThrow("New industry name is required");
+  });
+
+  it("creates the member, occupies the seat, and leaves no applicant role", async () => {
+    const { userId } = await createMemberAccountCore(db, admin, {
+      email: "banker@example.com", fullName: "Bea Banker", chapterId: chapterA, industryId: banking, businessName: "Bea's Bank",
+    });
+    const seat = await seatOf(chapterA, banking);
+    expect(seat.status).toBe("occupied");
+    expect(seat.member_id).toBe(userId);
+    const roles = (await db.select().from(s.userRoles).where(eq(s.userRoles.user_id, userId))).map((r) => r.role);
+    expect(roles).toEqual(["member"]);
+    const [profile] = await db.select().from(s.profiles).where(eq(s.profiles.id, userId));
+    expect(profile!.business_name).toBe("Bea's Bank");
+    const [u] = await db.select().from(s.users).where(eq(s.users.id, userId));
+    expect(u!.must_reset_password).toBe(true);
+  });
+
+  it("does not create an account when the seat is already occupied", async () => {
+    await expect(
+      createMemberAccountCore(db, admin, { email: "banker2@example.com", fullName: "B2", chapterId: chapterA, industryId: banking }),
+    ).rejects.toThrow(/occupied/);
+    const rows = await db.select().from(s.users).where(eq(s.users.email, "banker2@example.com"));
+    expect(rows).toHaveLength(0);
+  });
+
+  it("reuses an existing industry when an admin types its name with different spacing or case", async () => {
+    const { userId } = await createMemberAccountCore(db, admin, {
+      email: "banker3@example.com", fullName: "B3", chapterId: chapterB, industryId: "", newIndustryName: "  BANKING  ",
+    });
+    const seat = await seatOf(chapterB, banking);
+    expect(seat.member_id).toBe(userId);
+    const names = await db.select().from(s.industries).where(sql`lower(${s.industries.name}) = 'banking'`);
+    expect(names).toHaveLength(1);
+  });
+
+  it("does not let a chapter leader add an industry or manage another chapter", async () => {
+    const leader = await makeLeader(chapterA, "leader-a@example.com");
+    await expect(
+      createMemberAccountCore(db, leader, { email: "x1@example.com", fullName: "X1", chapterId: chapterA, industryId: "", newIndustryName: "Brand New" }),
+    ).rejects.toThrow("EPN Administrator access required to add an industry");
+    await expect(
+      createMemberAccountCore(db, leader, { email: "x2@example.com", fullName: "X2", chapterId: chapterB, industryId: dental }),
+    ).rejects.toThrow("You do not manage this chapter");
+  });
+});
+
+describe("import email checks", () => {
+  it("tells a leader only about people in chapters they lead", async () => {
+    const [leader] = await db.select().from(s.users).where(eq(s.users.email, "leader-a@example.com"));
+    const found = await checkImportEmailsCore(db, leader!.id, {
+      emails: ["banker@example.com", "banker3@example.com", "nobody@example.com"],
+      chapterIds: [chapterA],
+    });
+    expect(found).toEqual(["banker@example.com"]);
+  });
+  it("tells an admin about every existing account", async () => {
+    const found = await checkImportEmailsCore(db, admin, { emails: ["BANKER3@example.com", "nobody@example.com"], chapterIds: [chapterB] });
+    expect(found).toEqual(["banker3@example.com"]);
+  });
+});
+
+describe("applications", () => {
+  let applicant: string;
+  let applicationId: string;
+  beforeEach(async () => {
+    const email = `app-${crypto.randomUUID()}@example.com`;
+    applicant = await createAccount(db, { email, fullName: "App", password: "password123" });
+    applicationId = await db.transaction((tx) =>
+      act.submitApplication(tx, applicant, {
+        full_name: "App", email, phone: null, business_name: "Biz", website: null, industry_id: null,
+        industry_other: `Beekeeping ${applicant.slice(0, 6)}`, city: null, years_in_business: 3, owns_business: true,
+        chapter_id: chapterB, wants: null, contributes: null, referred_by: null,
+        confirm_active_owner: true, confirm_not_mlm: true, confirm_confidential: true, confirm_standards: true,
+      }),
+    );
+  });
+
+  it("requires every confirmation", async () => {
+    await expect(
+      db.transaction((tx) =>
+        act.submitApplication(tx, applicant, {
+          full_name: "App", email: "e@example.com", phone: null, business_name: "Biz", website: null, industry_id: banking,
+          industry_other: null, city: null, years_in_business: null, owns_business: true, chapter_id: chapterA, wants: null,
+          contributes: null, referred_by: null, confirm_active_owner: true, confirm_not_mlm: false, confirm_confidential: true, confirm_standards: true,
+        }),
+      ),
+    ).rejects.toThrow("All application confirmations are required");
+  });
+
+  it("blocks a leader from another chapter", async () => {
+    const [leader] = await db.select().from(s.users).where(eq(s.users.email, "leader-a@example.com"));
+    await expect(
+      db.transaction((tx) => act.reviewApplication(tx, leader!.id, { _application: applicationId, _decision: "declined" })),
+    ).rejects.toThrow("You do not manage this chapter");
+  });
+
+  it("lets an admin approve a new industry: adds it, seats the member, and logs it", async () => {
+    await db.transaction((tx) => act.reviewApplication(tx, admin, { _application: applicationId, _decision: "approved" }));
+    const [app] = await db.select().from(s.applications).where(eq(s.applications.id, applicationId));
+    expect(app!.status).toBe("approved");
+    const seat = await seatOf(chapterB, app!.industry_id!);
+    expect(seat.member_id).toBe(applicant);
+    const logs = await db.select().from(s.auditLog).where(eq(s.auditLog.target_id, applicationId));
+    expect(logs.map((l) => l.action)).toContain("application_approved");
+    await expect(
+      db.transaction((tx) => act.reviewApplication(tx, admin, { _application: applicationId, _decision: "declined" })),
+    ).rejects.toThrow("final decision");
+  });
+
+  it("requires a note when asking for more information", async () => {
+    await expect(
+      db.transaction((tx) => act.reviewApplication(tx, admin, { _application: applicationId, _decision: "more_info", _note: " " })),
+    ).rejects.toThrow("Explain what information is needed");
+  });
+});
+
+describe("roles and removal", () => {
+  it("never removes the last administrator", async () => {
+    await expect(
+      db.transaction((tx) => act.adminSetRole(tx, admin, { _user: admin, _role: "epn_admin", _assign: false })),
+    ).rejects.toThrow("The last EPN Administrator cannot be removed");
+  });
+
+  it("does not let anyone assign a seat to themselves", async () => {
+    const [leader] = await db.select().from(s.users).where(eq(s.users.email, "leader-a@example.com"));
+    await expect(
+      db.transaction((tx) => act.adminAssignMember(tx, leader!.id, { _user: leader!.id, _chapter: chapterA, _industry: banking })),
+    ).rejects.toThrow("yourself");
+  });
+
+  it("removing a member frees the seat, ends the membership, and marks them former", async () => {
+    const [banker] = await db.select().from(s.users).where(eq(s.users.email, "banker@example.com"));
+    const [m] = await db
+      .select()
+      .from(s.chapterMemberships)
+      .where(and(eq(s.chapterMemberships.user_id, banker!.id), eq(s.chapterMemberships.status, "active")));
+    await db.transaction((tx) => act.adminRemoveMember(tx, admin, { _membership: m!.id, _reason: "Moved away" }));
+    expect((await seatOf(chapterA, banking)).status).toBe("open");
+    const [after] = await db.select().from(s.chapterMemberships).where(eq(s.chapterMemberships.id, m!.id));
+    expect(after!.status).toBe("ended");
+    const [p] = await db.select().from(s.profiles).where(eq(s.profiles.id, banker!.id));
+    expect(p!.is_former_member).toBe(true);
+    // ...and the seat can be filled again
+    await createMemberAccountCore(db, admin, { email: "banker4@example.com", fullName: "B4", chapterId: chapterA, industryId: banking });
+    expect((await seatOf(chapterA, banking)).status).toBe("occupied");
+  });
+
+  it("deletes a former member's personal data and account", async () => {
+    const [banker] = await db.select().from(s.users).where(eq(s.users.email, "banker@example.com"));
+    await db.transaction((tx) => act.deleteFormerMember(tx, admin, { _user: banker!.id }));
+    expect(await db.select().from(s.users).where(eq(s.users.id, banker!.id))).toHaveLength(0);
+    expect(await db.select().from(s.profiles).where(eq(s.profiles.id, banker!.id))).toHaveLength(0);
+  });
+});

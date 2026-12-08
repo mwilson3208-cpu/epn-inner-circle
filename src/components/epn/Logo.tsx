@@ -23,8 +23,8 @@ export function Logo({ width = 240 }: { width?: number }) {
       aria-label="Entrepreneur Power Network, The Inner Circle"
     >
       <img src={MONOGRAM_SRC} alt="" width={mark} height={mark} className="rounded-full" />
-      <span className="flex flex-col leading-tight" style={{ color: "#D4A64A" }}>
-        <span style={{ fontFamily: "Montserrat, sans-serif", fontWeight: 700, fontSize: Math.round(w * 0.06), letterSpacing: "0.08em" }}>
+      <span className="flex flex-col leading-tight" style={{ color: "#D4A64A", whiteSpace: "nowrap" }}>
+        <span style={{ fontFamily: "Montserrat, sans-serif", fontWeight: 700, fontSize: Math.round(w * 0.042), letterSpacing: "0.06em" }}>
           ENTREPRENEUR POWER NETWORK
         </span>
         <span style={{ fontFamily: "Montserrat, sans-serif", fontWeight: 600, fontSize: Math.round(w * 0.085) }}>The Inner Circle</span>
