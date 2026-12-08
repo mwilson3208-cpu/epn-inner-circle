@@ -5,7 +5,9 @@ export const withUser = createMiddleware({ type: "function" }).server(async ({ n
   const { ensureMigrated } = await import("@/server/db/migrate");
   const { getDb } = await import("@/server/db");
   const { currentUser } = await import("@/server/auth/session");
+  const { checkMailOnce } = await import("@/server/mail");
   await ensureMigrated();
+  checkMailOnce();
   const db = getDb();
   const user = await currentUser(db);
   return next({ context: { db, user } });

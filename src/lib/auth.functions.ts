@@ -87,10 +87,17 @@ export const requestPasswordReset = createServerFn({ method: "POST" })
     const { db } = context;
     const email = normalizeEmail(data.email);
     // Same answer whether or not the account exists, so emails cannot be probed.
-    if (await tooManyAttempts(db, "reset", email, 5, 60)) return { ok: true };
+    const { log, maskEmail } = await import("@/server/log");
+    if (await tooManyAttempts(db, "reset", email, 5, 60)) {
+      log("WARN", `[reset] too many requests for ${maskEmail(email)}; no email sent`);
+      return { ok: true };
+    }
     await recordAttempt(db, "reset", email);
     const user = await findUserByEmail(db, email);
-    if (!user) return { ok: true };
+    if (!user) {
+      log("INFO", `[reset] no account for ${maskEmail(email)}; no email sent`);
+      return { ok: true };
+    }
     const token = newToken();
     await db.insert(passwordResets).values({
       id: hashToken(token),
