@@ -1,7 +1,6 @@
-// Brand marks. The monogram file lives in public/. The full horizontal logo used to load from
-// Lovable's servers; until the original file is added as public/brand/epn-inner-circle-logo.png,
-// the full logo is drawn as the monogram plus the wordmark.
-const FULL_LOGO_SRC: string | null = null; // set to "/brand/epn-inner-circle-logo.png" once the file is added
+// Brand marks. The monogram and the full horizontal logo live in public/.
+// If the full logo is ever missing, set FULL_LOGO_SRC to null to draw the monogram plus the wordmark.
+const FULL_LOGO_SRC: string | null = "/brand/epn-inner-circle-logo.png";
 const MONOGRAM_SRC = "/icon-512.png";
 
 /** Full horizontal logo. Never narrower than 160px; always on the charcoal surface. */
