@@ -245,6 +245,30 @@ describe("roles and removal", () => {
     expect((await seatOf(chapterA, banking)).status).toBe("occupied");
   });
 
+  it("adds a proxy without a seat, then turns them into a seated member", async () => {
+    const { userId: member } = await createMemberAccountCore(db, admin, { email: "dentist-p@example.com", fullName: "Dee", chapterId: chapterB, industryId: dental });
+    const { userId: proxy } = await createMemberAccountCore(db, admin, { email: "proxy@example.com", fullName: "Pat", chapterId: chapterB, industryId: "", proxyFor: member });
+    const [pm] = await db.select().from(s.chapterMemberships).where(eq(s.chapterMemberships.user_id, proxy));
+    expect(pm!.proxy_for).toBe(member);
+    expect((await db.select().from(s.industrySeats).where(eq(s.industrySeats.member_id, proxy))).filter((x) => x.status === "occupied")).toHaveLength(0);
+    // A proxy for a proxy, or a proxy in another chapter, is refused
+    await expect(createMemberAccountCore(db, admin, { email: "p2@example.com", fullName: "P2", chapterId: chapterB, industryId: "", proxyFor: proxy })).rejects.toThrow("proxy too");
+    await expect(createMemberAccountCore(db, admin, { email: "p3@example.com", fullName: "P3", chapterId: chapterA, industryId: "", proxyFor: member })).rejects.toThrow("current member");
+    await expect(db.transaction((tx) => act.adminChangeMemberIndustry(tx, admin, { _membership: pm!.id, _industry: banking }))).rejects.toThrow("proxy");
+    // The member they stand in for cannot become a proxy while someone proxies for them
+    const [mm] = await db.select().from(s.chapterMemberships).where(eq(s.chapterMemberships.user_id, member));
+    await expect(db.transaction((tx) => act.adminSetMemberProxy(tx, admin, { _membership: mm!.id, _proxy_for: proxy, _industry: null }))).rejects.toThrow();
+    // Make the proxy a full member with an open seat
+    const [open] = await db.select().from(s.industrySeats).where(and(eq(s.industrySeats.chapter_id, chapterB), eq(s.industrySeats.status, "open"))).limit(1);
+    await db.transaction((tx) => act.adminSetMemberProxy(tx, admin, { _membership: pm!.id, _proxy_for: null, _industry: open!.industry_id }));
+    expect((await seatOf(chapterB, open!.industry_id)).member_id).toBe(proxy);
+    const [after] = await db.select().from(s.chapterMemberships).where(eq(s.chapterMemberships.id, pm!.id));
+    expect(after!.proxy_for).toBeNull();
+    // ...and back to a proxy, which releases the seat
+    await db.transaction((tx) => act.adminSetMemberProxy(tx, admin, { _membership: pm!.id, _proxy_for: member, _industry: null }));
+    expect((await seatOf(chapterB, open!.industry_id)).status).toBe("open");
+  });
+
   it("deletes a former member's personal data and account", async () => {
     const [banker] = await db.select().from(s.users).where(eq(s.users.email, "banker@example.com"));
     await db.transaction((tx) => act.deleteFormerMember(tx, admin, { _user: banker!.id }));

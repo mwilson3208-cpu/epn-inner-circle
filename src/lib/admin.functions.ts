@@ -15,6 +15,7 @@ export const createMemberAccount = createServerFn({ method: "POST" })
         newIndustryName: z.string().max(255).optional(),
         businessName: z.string().max(255).optional(),
         phone: z.string().max(64).optional(),
+        proxyFor: z.string().uuid().optional(),
       })
       .parse(input),
   )

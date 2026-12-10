@@ -483,6 +483,7 @@ export type Database = {
           id: string
           is_demo: boolean
           payment_status: Database["public"]["Enums"]["payment_status"]
+          proxy_for: string | null
           renewal_date: string | null
           started_at: string
           status: Database["public"]["Enums"]["membership_status"]
@@ -496,6 +497,7 @@ export type Database = {
           id?: string
           is_demo?: boolean
           payment_status?: Database["public"]["Enums"]["payment_status"]
+          proxy_for?: string | null
           renewal_date?: string | null
           started_at?: string
           status?: Database["public"]["Enums"]["membership_status"]
@@ -508,6 +510,7 @@ export type Database = {
           id?: string
           is_demo?: boolean
           payment_status?: Database["public"]["Enums"]["payment_status"]
+          proxy_for?: string | null
           renewal_date?: string | null
           started_at?: string
           status?: Database["public"]["Enums"]["membership_status"]

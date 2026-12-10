@@ -25,6 +25,8 @@ export function EditMemberPanel({
   membershipId,
   currentIndustryId,
   openIndustries,
+  proxyFor,
+  proxyTargets,
   isAdmin,
   onDone,
 }: {
@@ -32,6 +34,8 @@ export function EditMemberPanel({
   membershipId: string;
   currentIndustryId: string | null;
   openIndustries: { id: string; name: string }[];
+  proxyFor: string | null;
+  proxyTargets: { id: string; name: string }[];
   isAdmin: boolean;
   onDone: () => void;
 }) {
@@ -41,6 +45,7 @@ export function EditMemberPanel({
     queryFn: () => getMemberProfile({ data: { memberId } }),
   });
   const [saving, setSaving] = useState(false);
+  const [isProxy, setIsProxy] = useState(!!proxyFor);
 
   if (isLoading) return <p className="mt-4 text-sm text-muted-foreground">Loading member details…</p>;
   if (error || !p) return <p className="mt-4 text-sm text-destructive">{error instanceof Error ? error.message : "Could not load this member."}</p>;
@@ -52,7 +57,12 @@ export function EditMemberPanel({
     setSaving(true);
     try {
       const industry = text("industry");
-      if (industry && industry !== currentIndustryId) {
+      const newProxyFor = isProxy ? text("proxy_for") : "";
+      if (isProxy && !newProxyFor) throw new Error("Choose the member this proxy stands in for.");
+      if (newProxyFor !== (proxyFor ?? "")) {
+        const { error: proxyError } = await rpc("admin_set_member_proxy", { _membership: membershipId, _proxy_for: newProxyFor || null, _industry: newProxyFor ? null : industry || null });
+        if (proxyError) throw new Error(proxyError.message);
+      } else if (!isProxy && industry && industry !== currentIndustryId) {
         const { error: seatError } = await rpc("admin_change_member_industry", { _membership: membershipId, _industry: industry });
         if (seatError) throw new Error(seatError.message);
       }
@@ -94,12 +104,18 @@ export function EditMemberPanel({
       <F id={`em-email-${memberId}`} label="Email (also their sign-in)" hint={isAdmin ? "Changing this changes the email they sign in with." : "Only an EPN Administrator can change this."}>
         <Input id={`em-email-${memberId}`} name="email" type="email" defaultValue={p.email ?? ""} disabled={!isAdmin} required />
       </F>
-      <F id={`em-industry-${memberId}`} label="Industry seat" hint="Only open seats in this chapter are listed.">
+      {isProxy ? <F id={`em-proxy-for-${memberId}`} label="Proxy to" hint="A proxy stands in for this member and holds no industry seat.">
+        <select id={`em-proxy-for-${memberId}`} name="proxy_for" className={selectClass} defaultValue={proxyFor ?? ""} required>
+          <option value="">Choose member</option>
+          {proxyTargets.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+      </F> :
+      <F id={`em-industry-${memberId}`} label="Industry seat" hint={proxyFor ? "Choose an open seat to make this person a full member." : "Only open seats in this chapter are listed."}>
         <select id={`em-industry-${memberId}`} name="industry" className={selectClass} defaultValue={currentIndustryId ?? ""}>
-          {!currentIndustryId && <option value="">No seat</option>}
+          {!currentIndustryId && <option value="">{proxyFor ? "Choose seat" : "No seat"}</option>}
           {industryOptions.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
         </select>
-      </F>
+      </F>}
       <F id={`em-phone-${memberId}`} label="Phone"><Input id={`em-phone-${memberId}`} name="phone" type="tel" defaultValue={p.phone ?? ""} /></F>
       <F id={`em-business-${memberId}`} label="Business name"><Input id={`em-business-${memberId}`} name="business_name" defaultValue={p.business_name ?? ""} /></F>
       <F id={`em-title-${memberId}`} label="Title"><Input id={`em-title-${memberId}`} name="title" defaultValue={p.title ?? ""} /></F>
@@ -114,10 +130,17 @@ export function EditMemberPanel({
       <p className="text-xs text-muted-foreground md:col-span-2">
         Members can fill in the rest (photo, social links, referral details) themselves under My profile. Roles are changed on the Roles page.
       </p>
-      <div className="flex gap-2 md:col-span-2">
-        <Button type="submit" disabled={saving}>{saving ? "Saving" : "Save changes"}</Button>
-        <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
+      <div className="flex flex-wrap items-center justify-between gap-4 md:col-span-2">
+        <div className="flex gap-2">
+          <Button type="submit" disabled={saving}>{saving ? "Saving" : "Save changes"}</Button>
+          <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
+        </div>
+        <label htmlFor={`em-proxy-${memberId}`} className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+          <input id={`em-proxy-${memberId}`} type="checkbox" className="h-4 w-4 accent-primary" checked={isProxy} onChange={(e) => setIsProxy(e.target.checked)} />
+          Proxy
+        </label>
       </div>
+      {isProxy && !proxyFor && <p className="text-xs text-destructive md:col-span-2">Saving will release this person's industry seat.</p>}
     </form>
   );
 }

@@ -209,7 +209,11 @@ export async function assignMemberToSeat(
   if (other.length) fail("This member already holds an industry seat");
 
   await updateSeat(tx, seat.id, { status: "occupied", member_id: user, occupied_since: seat.occupied_since ?? now() });
+  return activateMembership(tx, user, chapter, industry, null);
+}
 
+/** Create or reactivate a user's chapter membership, as a seated member or as a proxy. */
+async function activateMembership(tx: Tx, user: string, chapter: string, industry: string | null, proxyFor: string | null): Promise<string> {
   const [existing] = await tx
     .select({ id: chapterMemberships.id })
     .from(chapterMemberships)
@@ -230,13 +234,14 @@ export async function assignMemberToSeat(
       status: "active",
       payment_status: "active",
       started_at: now(),
+      proxy_for: proxyFor,
       is_demo: p?.is_demo ?? false,
     });
   } else {
     membershipId = existing.id;
     await tx
       .update(chapterMemberships)
-      .set({ status: "active", ended_at: null, end_reason: null })
+      .set({ status: "active", ended_at: null, end_reason: null, proxy_for: proxyFor })
       .where(eq(chapterMemberships.id, membershipId));
   }
   await addRole(tx, user, "member");
@@ -333,6 +338,7 @@ export async function adminMoveMember(tx: Tx, uid: string, a: { _membership: str
   await assertChapterManager(tx, uid, mem.chapter_id);
   await assertChapterManager(tx, uid, a._to_chapter);
   if (mem.chapter_id === a._to_chapter) fail("Choose a different chapter");
+  if (mem.proxy_for) fail("A proxy stays in the chapter of the member they stand in for");
   const leads = await tx
     .select({ id: chapterLeaders.id })
     .from(chapterLeaders)
@@ -370,11 +376,69 @@ export async function adminMoveMember(tx: Tx, uid: string, a: { _membership: str
 }
 
 /** Swap a member to a different open industry seat in the same chapter. */
+/** The member a proxy stands in for: an active seated member of the same chapter. */
+async function assertProxyTarget(tx: Tx, chapter: string, proxyFor: string, user: string | null) {
+  if (user && proxyFor === user) fail("A person cannot be a proxy for themselves");
+  const [target] = await tx
+    .select({ id: chapterMemberships.id, proxy_for: chapterMemberships.proxy_for })
+    .from(chapterMemberships)
+    .where(and(eq(chapterMemberships.user_id, proxyFor), eq(chapterMemberships.chapter_id, chapter), ne(chapterMemberships.status, "ended")))
+    .limit(1);
+  if (!target) fail("Choose a current member of this chapter for the proxy to stand in for");
+  if (target!.proxy_for) fail("That person is a proxy too. Choose the actual member.");
+}
+
+/** Add a new account to a chapter as a proxy for a member. Proxies take no industry seat. */
+export async function adminAddProxyMember(tx: Tx, uid: string, a: { _user: string; _chapter: string; _proxy_for: string }) {
+  await assertChapterManager(tx, uid, a._chapter);
+  if (a._user === uid) fail("You cannot add yourself. No member was added.");
+  await assertProxyTarget(tx, a._chapter, a._proxy_for, a._user);
+  const m = await activateMembership(tx, a._user, a._chapter, null, a._proxy_for);
+  await tx.update(profiles).set({ industry_id: null }).where(eq(profiles.id, a._user));
+  await audit(tx, uid, "proxy_added", "membership", m, { chapter_id: a._chapter, member_id: a._user, proxy_for: a._proxy_for });
+  return m;
+}
+
+/** Make a member a proxy (releasing their seat), change who they stand in for, or make a proxy a seated member. */
+export async function adminSetMemberProxy(tx: Tx, uid: string, a: { _membership: string; _proxy_for: string | null; _industry: string | null }) {
+  const m = await lockMembership(tx, a._membership, true);
+  if (!m) fail("Active membership not found");
+  const mem = m!;
+  await assertChapterManager(tx, uid, mem.chapter_id);
+  if (a._proxy_for) {
+    await assertProxyTarget(tx, mem.chapter_id, a._proxy_for, mem.user_id);
+    const proxies = await tx
+      .select({ id: chapterMemberships.id })
+      .from(chapterMemberships)
+      .where(and(eq(chapterMemberships.proxy_for, mem.user_id), ne(chapterMemberships.status, "ended")))
+      .limit(1);
+    if (proxies.length) fail("Other people are proxies for this member. Change them first.");
+    await openSeatsForMember(tx, mem.user_id, mem.chapter_id);
+    await tx.update(chapterMemberships).set({ proxy_for: a._proxy_for }).where(eq(chapterMemberships.id, mem.id));
+    await tx.update(profiles).set({ industry_id: null }).where(eq(profiles.id, mem.user_id));
+    await audit(tx, uid, "member_proxy_set", "membership", mem.id, { member_id: mem.user_id, proxy_for: a._proxy_for });
+    return mem.id;
+  }
+  if (!a._industry) fail("Choose an open industry seat to make this person a full member");
+  const [seat] = await tx
+    .select()
+    .from(industrySeats)
+    .where(and(eq(industrySeats.chapter_id, mem.chapter_id), eq(industrySeats.industry_id, a._industry!)))
+    .for("update");
+  if (!seat || seat.status !== "open") fail("That industry seat is not open. Choose an open seat.");
+  await updateSeat(tx, seat!.id, { status: "occupied", member_id: mem.user_id, occupied_since: now() });
+  await tx.update(chapterMemberships).set({ proxy_for: null }).where(eq(chapterMemberships.id, mem.id));
+  await tx.update(profiles).set({ industry_id: a._industry }).where(eq(profiles.id, mem.user_id));
+  await audit(tx, uid, "member_proxy_cleared", "membership", mem.id, { member_id: mem.user_id, industry_id: a._industry });
+  return mem.id;
+}
+
 export async function adminChangeMemberIndustry(tx: Tx, uid: string, a: { _membership: string; _industry: string }) {
   const m = await lockMembership(tx, a._membership, true);
   if (!m) fail("Active membership not found");
   const mem = m!;
   await assertChapterManager(tx, uid, mem.chapter_id);
+  if (mem.proxy_for) fail("This person is a proxy and holds no industry seat");
   const [seat] = await tx
     .select()
     .from(industrySeats)

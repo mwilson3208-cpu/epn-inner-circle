@@ -1,0 +1,2 @@
+ALTER TABLE `chapter_memberships` ADD `proxy_for` varchar(36);--> statement-breakpoint
+ALTER TABLE `chapter_memberships` ADD CONSTRAINT `chapter_memberships_proxy_for_users_id_fk` FOREIGN KEY (`proxy_for`) REFERENCES `users`(`id`) ON DELETE set null ON UPDATE no action;

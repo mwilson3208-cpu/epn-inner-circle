@@ -203,6 +203,8 @@ export const chapterMemberships = mysqlTable(
     started_at: ts("started_at").notNull().default(sql`CURRENT_TIMESTAMP(3)`),
     ended_at: ts("ended_at"),
     end_reason: text("end_reason"),
+    // Set when this person is a proxy (stand-in) for another member. Proxies hold no industry seat.
+    proxy_for: uuid("proxy_for").references(() => users.id, { onDelete: "set null" }),
     is_demo: demo(),
     // MySQL has no partial unique index: this column is the user id while the membership
     // is not ended, NULL otherwise, so "one non-ended membership per user" is enforced.

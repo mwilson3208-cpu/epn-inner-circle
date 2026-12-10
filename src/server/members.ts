@@ -3,7 +3,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import type { DB } from "./db";
 import { chapterMemberships, passwordResets, profiles, users } from "./db/schema";
 import { createAccount, isValidEmail, normalizeEmail } from "./accounts";
-import { adminAssignOpenMember, resolveMemberIndustry, normalizeName } from "./actions";
+import { adminAddProxyMember, adminAssignOpenMember, resolveMemberIndustry, normalizeName } from "./actions";
 import { isAdmin, isChapterLeader, ledChapterIds } from "./permissions";
 import { hashToken, newToken } from "./auth/tokens";
 import { appUrl, mailConfigured, sendMail } from "./mail";
@@ -16,15 +16,20 @@ export interface AddMemberInput {
   newIndustryName?: string | undefined;
   businessName?: string | undefined;
   phone?: string | undefined;
+  /** When set, the new person is a proxy for this member and takes no industry seat. */
+  proxyFor?: string | undefined;
 }
 
 export async function createMemberAccountCore(db: DB, uid: string, data: AddMemberInput) {
   const email = normalizeEmail(data.email);
   const fullName = data.fullName.trim();
   const newIndustryName = data.newIndustryName === undefined ? null : normalizeName(data.newIndustryName);
-  if (!isValidEmail(email) || !fullName || !data.chapterId || (!data.industryId && newIndustryName === null)) {
+  const proxyFor = data.proxyFor || null;
+  if (proxyFor && !isValidEmail(email)) throw new Error("Enter a full name, valid email, chapter, and the member this proxy stands in for.");
+  if (!proxyFor && (!isValidEmail(email) || !fullName || !data.chapterId || (!data.industryId && newIndustryName === null))) {
     throw new Error("Enter a full name, valid email, chapter, and industry seat.");
   }
+  if (!fullName || !data.chapterId) throw new Error("Enter a full name, valid email, and chapter.");
   if (newIndustryName === "") throw new Error("New industry name is required.");
   const admin = await isAdmin(db, uid);
   if (newIndustryName !== null && !admin) throw new Error("EPN Administrator access required to add an industry.");
@@ -32,6 +37,20 @@ export async function createMemberAccountCore(db: DB, uid: string, data: AddMemb
 
   // One transaction: if any step fails, no account, industry, or seat change is kept.
   const userId = await db.transaction(async (tx) => {
+    if (proxyFor) {
+      const id = await createAccount(tx, { email, fullName, password: null, mustResetPassword: true });
+      if (data.businessName !== undefined || data.phone !== undefined) {
+        await tx
+          .update(profiles)
+          .set({
+            ...(data.businessName !== undefined ? { business_name: data.businessName.trim() } : {}),
+            ...(data.phone !== undefined ? { phone: data.phone.trim() } : {}),
+          })
+          .where(eq(profiles.id, id));
+      }
+      await adminAddProxyMember(tx, uid, { _user: id, _chapter: data.chapterId, _proxy_for: proxyFor });
+      return id;
+    }
     const industryId = await resolveMemberIndustry(tx, uid, {
       _chapter: data.chapterId,
       _industry: data.industryId || null,
