@@ -281,6 +281,25 @@ describe("roles and removal", () => {
     await expect(inviteAdminCore(db, second!.id, { fullName: "X", email: "x9@example.com" })).rejects.toThrow("Administrator access");
   });
 
+  it("lets a member keep goals and weekly check-ins that only they can change", async () => {
+    const acc = await import("./accountability");
+    const { userId: m1 } = await createMemberAccountCore(db, admin, { email: "goal1@example.com", fullName: "G1", chapterId: chapterA, industryId: "", newIndustryName: "Goal Industry One" });
+    const { userId: m2 } = await createMemberAccountCore(db, admin, { email: "goal2@example.com", fullName: "G2", chapterId: chapterA, industryId: "", newIndustryName: "Goal Industry Two" });
+    const id = await acc.saveGoal(db, m1, { title: "Sign 5 clients", quarter: "2026-Q4", visibility: "partner" });
+    await acc.addGoalUpdate(db, m1, { goalId: id, body: "Signed 2" });
+    await acc.setGoalStatus(db, m1, { id, status: "at_risk" });
+    await expect(acc.setGoalStatus(db, m2, { id, status: "done" })).rejects.toThrow("not found");
+    await expect(acc.deleteGoal(db, m2, { id })).rejects.toThrow("not found");
+    await acc.saveCheckin(db, m1, { last_commitment_done: null, accomplished: "Two meetings", next_commitment: "Call 10", visibility: "partner" });
+    await acc.saveCheckin(db, m1, { last_commitment_done: true, accomplished: "Three meetings", next_commitment: "Call 12", visibility: "chapter" });
+    const mine = await acc.getMyAccountability(db, m1);
+    expect(mine.goals[0]!.status).toBe("at_risk");
+    expect(mine.goals[0]!.updates).toHaveLength(1);
+    expect(mine.thisWeek!.accomplished).toBe("Three meetings");
+    expect((await acc.getMyAccountability(db, m2)).goals).toHaveLength(0);
+    await expect(acc.saveGoal(db, admin === m1 ? m2 : m1, { title: " ", quarter: "2026-Q4", visibility: "partner" })).rejects.toThrow("title");
+  });
+
   it("deletes a former member's personal data and account", async () => {
     const [banker] = await db.select().from(s.users).where(eq(s.users.email, "banker@example.com"));
     await db.transaction((tx) => act.deleteFormerMember(tx, admin, { _user: banker!.id }));
