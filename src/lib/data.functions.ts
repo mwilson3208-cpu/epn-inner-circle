@@ -50,6 +50,8 @@ export interface Me {
   chapterId: string | null;
   chapterName: string | null;
   timezone: string;
+  /** Changes when the profile photo changes; null when there is no photo. */
+  photoVersion: number | null;
 }
 
 export const getMe = createServerFn({ method: "GET" })
@@ -58,6 +60,7 @@ export const getMe = createServerFn({ method: "GET" })
     const { eq, and, s } = await helpers();
     const { db, user } = context;
     const [profile] = await db.select({ full_name: s.profiles.full_name }).from(s.profiles).where(eq(s.profiles.id, user.id));
+    const [photo] = await db.select({ updated_at: s.profilePhotos.updated_at }).from(s.profilePhotos).where(eq(s.profilePhotos.user_id, user.id));
     const [membership] = await db
       .select({ chapter_id: s.chapterMemberships.chapter_id, name: s.chapters.name, timezone: s.chapters.timezone })
       .from(s.chapterMemberships)
@@ -74,6 +77,7 @@ export const getMe = createServerFn({ method: "GET" })
       chapterId: membership?.chapter_id ?? null,
       chapterName: membership?.name ?? null,
       timezone: membership?.timezone ?? "America/Chicago",
+      photoVersion: photo ? photo.updated_at.getTime() : null,
     };
   });
 

@@ -89,9 +89,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="border-t border-sidebar-border p-3">
           <DropdownMenu>
             <DropdownMenuTrigger className="tap flex w-full items-center gap-3 rounded-lg px-2 text-left hover:bg-card">
-              <span className="flex size-9 items-center justify-center rounded-full border border-primary text-xs font-semibold text-primary">
-                {initials}
-              </span>
+              <MemberAvatar userId={me?.userId} version={me?.photoVersion} initials={initials} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm">{me?.fullName || me?.email}</span>
                 <span className="block truncate text-xs text-muted-foreground">{me?.chapterName ?? "No chapter yet"}</span>
@@ -122,9 +120,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Monogram size={36} />
         </Link>
         <span className="eyebrow">{me?.chapterName ?? "The Inner Circle"}</span>
-        <span className="flex size-9 items-center justify-center rounded-full border border-primary text-xs font-semibold text-primary" aria-hidden>
-          {initials}
-        </span>
+        <Link to="/profile" aria-label="My profile" className="tap flex items-center">
+          <MemberAvatar userId={me?.userId} version={me?.photoVersion} initials={initials} />
+        </Link>
       </header>
 
       <main className="min-w-0 flex-1 px-4 pt-6 pb-28 md:px-10 md:pt-10 md:pb-12">{children}</main>
@@ -185,5 +183,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         </SheetContent>
       </Sheet>
     </div>
+  );
+}
+
+function MemberAvatar({ userId, version, initials }: { userId: string | undefined; version: number | null | undefined; initials: string }) {
+  if (userId && version) {
+    return <img src={`/api/avatar/${userId}?v=${version}`} alt="" className="size-9 shrink-0 rounded-full border border-primary object-cover" />;
+  }
+  return (
+    <span className="flex size-9 shrink-0 items-center justify-center rounded-full border border-primary text-xs font-semibold text-primary" aria-hidden>
+      {initials}
+    </span>
   );
 }

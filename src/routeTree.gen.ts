@@ -30,6 +30,7 @@ import { Route as AuthenticatedMemberProfileRouteImport } from './routes/_authen
 import { Route as AuthenticatedMemberReportRouteImport } from './routes/_authenticated/_member/report'
 import { Route as AuthenticatedMemberRequestsRouteImport } from './routes/_authenticated/_member/requests'
 import { Route as AuthenticatedMemberStandardsRouteImport } from './routes/_authenticated/_member/standards'
+import { Route as ApiAvatarUserIdRouteImport } from './routes/api/avatar.$userId'
 import { Route as AuthenticatedMemberAdminApplicationsRouteImport } from './routes/_authenticated/_member/admin_.applications'
 import { Route as AuthenticatedMemberAdminChaptersRouteImport } from './routes/_authenticated/_member/admin_.chapters'
 import { Route as AuthenticatedMemberAdminEngagementRouteImport } from './routes/_authenticated/_member/admin_.engagement'
@@ -156,6 +157,11 @@ const AuthenticatedMemberStandardsRoute =
     path: '/standards',
     getParentRoute: () => AuthenticatedMemberRouteRoute,
   } as any)
+const ApiAvatarUserIdRoute = ApiAvatarUserIdRouteImport.update({
+  id: '/api/avatar/$userId',
+  path: '/api/avatar/$userId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedMemberAdminApplicationsRoute =
   AuthenticatedMemberAdminApplicationsRouteImport.update({
     id: '/admin_/applications',
@@ -231,6 +237,7 @@ export interface FileRoutesByFullPath {
   '/report': typeof AuthenticatedMemberReportRoute
   '/requests': typeof AuthenticatedMemberRequestsRoute
   '/standards': typeof AuthenticatedMemberStandardsRoute
+  '/api/avatar/$userId': typeof ApiAvatarUserIdRoute
   '/admin/applications': typeof AuthenticatedMemberAdminApplicationsRoute
   '/admin/chapters': typeof AuthenticatedMemberAdminChaptersRoute
   '/admin/engagement': typeof AuthenticatedMemberAdminEngagementRoute
@@ -261,6 +268,7 @@ export interface FileRoutesByTo {
   '/report': typeof AuthenticatedMemberReportRoute
   '/requests': typeof AuthenticatedMemberRequestsRoute
   '/standards': typeof AuthenticatedMemberStandardsRoute
+  '/api/avatar/$userId': typeof ApiAvatarUserIdRoute
   '/admin/applications': typeof AuthenticatedMemberAdminApplicationsRoute
   '/admin/chapters': typeof AuthenticatedMemberAdminChaptersRoute
   '/admin/engagement': typeof AuthenticatedMemberAdminEngagementRoute
@@ -294,6 +302,7 @@ export interface FileRoutesById {
   '/_authenticated/_member/report': typeof AuthenticatedMemberReportRoute
   '/_authenticated/_member/requests': typeof AuthenticatedMemberRequestsRoute
   '/_authenticated/_member/standards': typeof AuthenticatedMemberStandardsRoute
+  '/api/avatar/$userId': typeof ApiAvatarUserIdRoute
   '/_authenticated/_member/admin_/applications': typeof AuthenticatedMemberAdminApplicationsRoute
   '/_authenticated/_member/admin_/chapters': typeof AuthenticatedMemberAdminChaptersRoute
   '/_authenticated/_member/admin_/engagement': typeof AuthenticatedMemberAdminEngagementRoute
@@ -326,6 +335,7 @@ export interface FileRouteTypes {
     | '/report'
     | '/requests'
     | '/standards'
+    | '/api/avatar/$userId'
     | '/admin/applications'
     | '/admin/chapters'
     | '/admin/engagement'
@@ -356,6 +366,7 @@ export interface FileRouteTypes {
     | '/report'
     | '/requests'
     | '/standards'
+    | '/api/avatar/$userId'
     | '/admin/applications'
     | '/admin/chapters'
     | '/admin/engagement'
@@ -388,6 +399,7 @@ export interface FileRouteTypes {
     | '/_authenticated/_member/report'
     | '/_authenticated/_member/requests'
     | '/_authenticated/_member/standards'
+    | '/api/avatar/$userId'
     | '/_authenticated/_member/admin_/applications'
     | '/_authenticated/_member/admin_/chapters'
     | '/_authenticated/_member/admin_/engagement'
@@ -404,6 +416,7 @@ export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  ApiAvatarUserIdRoute: typeof ApiAvatarUserIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -554,6 +567,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/standards'
       preLoaderRoute: typeof AuthenticatedMemberStandardsRouteImport
       parentRoute: typeof AuthenticatedMemberRouteRoute
+    }
+    '/api/avatar/$userId': {
+      id: '/api/avatar/$userId'
+      path: '/api/avatar/$userId'
+      fullPath: '/api/avatar/$userId'
+      preLoaderRoute: typeof ApiAvatarUserIdRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_authenticated/_member/admin_/applications': {
       id: '/_authenticated/_member/admin_/applications'
@@ -708,6 +728,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  ApiAvatarUserIdRoute: ApiAvatarUserIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1871,6 +1871,10 @@ export type Database = {
       profiles: {
         Row: {
           avatar_path: string | null
+          about_me: string | null
+          ideal_referral: string | null
+          referral_partners: string | null
+          service_area: string | null
           business_description: string | null
           business_name: string | null
           can_help_with: string | null
@@ -1903,6 +1907,10 @@ export type Database = {
         ComputedFields: never
         Insert: {
           avatar_path?: string | null
+          about_me?: string | null
+          ideal_referral?: string | null
+          referral_partners?: string | null
+          service_area?: string | null
           business_description?: string | null
           business_name?: string | null
           can_help_with?: string | null
@@ -1934,6 +1942,10 @@ export type Database = {
         }
         Update: {
           avatar_path?: string | null
+          about_me?: string | null
+          ideal_referral?: string | null
+          referral_partners?: string | null
+          service_area?: string | null
           business_description?: string | null
           business_name?: string | null
           can_help_with?: string | null

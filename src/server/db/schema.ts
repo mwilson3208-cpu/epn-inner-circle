@@ -3,6 +3,7 @@
 // permission checks in src/server/permissions.ts, which every server function must use.
 import { sql } from "drizzle-orm";
 import {
+  customType,
   bigint,
   boolean,
   char,
@@ -146,6 +147,11 @@ export const profiles = mysqlTable("profiles", {
   tiktok_url: text("tiktok_url"),
   other_url: text("other_url"),
   avatar_path: text("avatar_path"),
+  // Member-written referral guidance: what a good referral looks like, and who they want to meet.
+  ideal_referral: text("ideal_referral"),
+  referral_partners: text("referral_partners"),
+  service_area: varchar("service_area", { length: 255 }),
+  about_me: text("about_me"),
   is_former_member: boolean("is_former_member").notNull().default(false),
   last_seen_at: ts("last_seen_at"),
   is_demo: demo(),
@@ -154,6 +160,21 @@ export const profiles = mysqlTable("profiles", {
     .notNull()
     .default(sql`CURRENT_TIMESTAMP(3)`)
     .$onUpdate(() => new Date()),
+});
+
+// Profile photos live in the database on the Hostinger server, so they survive redeploys and
+// are included in database backups. Images are resized in the browser before upload (about 512px).
+const mediumBlob = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType: () => "mediumblob",
+});
+
+export const profilePhotos = mysqlTable("profile_photos", {
+  user_id: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  mime: varchar("mime", { length: 32 }).notNull(),
+  data: mediumBlob("data").notNull(),
+  updated_at: ts("updated_at").notNull().default(sql`CURRENT_TIMESTAMP(3)`),
 });
 
 export const userRoles = mysqlTable(
