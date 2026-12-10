@@ -11,21 +11,53 @@ export type CsvSeat = { chapter_id: string; industry_id: string; status: string 
 export const matchCsvName = (value: string) => normalizeIndustryName(value).toLowerCase();
 export const matchCsvHeader = (value: string) => value.trim().toLowerCase().replace(/[\s_]/g, "");
 
-export function parseMemberCsv(text: string): CsvMember[] {
-  const parsed = Papa.parse<string[]>(text, { skipEmptyLines: "greedy" });
-  if (parsed.errors.length) throw new Error(`CSV could not be read: ${parsed.errors[0]?.message ?? "Invalid CSV"}`);
-  const [headers, ...values] = parsed.data;
-  if (!headers) throw new Error("Choose a CSV with full_name, email, chapter, and industry columns.");
+// Header names people commonly use for each column (compared after matchCsvHeader).
+const HEADER_ALIASES: Record<(typeof MEMBER_CSV_COLUMNS)[number] | "first_name" | "last_name", string[]> = {
+  full_name: ["fullname", "name", "membername", "member", "contactname", "fullnameofmember"],
+  first_name: ["firstname", "first", "givenname"],
+  last_name: ["lastname", "last", "surname", "familyname"],
+  email: ["email", "emailaddress", "e-mail", "e-mailaddress", "memberemail", "workemail"],
+  chapter: ["chapter", "chaptername", "epnchapter", "group", "city"],
+  industry: ["industry", "industryseat", "seat", "category", "profession", "industryname"],
+  business_name: ["businessname", "business", "company", "companyname", "organization"],
+  phone: ["phone", "phonenumber", "mobile", "cell", "cellphone", "telephone", "mobilephone"],
+};
+
+function findColumns(headers: string[]) {
   const normalized = headers.map(matchCsvHeader);
-  if (new Set(normalized).size !== normalized.length) throw new Error("CSV contains duplicate column headers.");
-  for (const column of MEMBER_CSV_COLUMNS.slice(0, 4)) {
-    if (!normalized.includes(matchCsvHeader(column))) throw new Error(`Missing required column: ${column}`);
+  const columns = {} as Record<keyof typeof HEADER_ALIASES, number>;
+  for (const [key, aliases] of Object.entries(HEADER_ALIASES) as [keyof typeof HEADER_ALIASES, string[]][]) {
+    columns[key] = normalized.findIndex((header) => aliases.includes(header));
   }
+  return columns;
+}
+
+const hasNameColumns = (c: ReturnType<typeof findColumns>) => c.full_name >= 0 || c.first_name >= 0;
+const isHeaderRow = (cells: string[]) => {
+  const c = findColumns(cells);
+  return hasNameColumns(c) && c.email >= 0;
+};
+
+export function parseMemberCsv(text: string): CsvMember[] {
+  const parsed = Papa.parse<string[]>(text.replace(/^\uFEFF/, ""), { skipEmptyLines: "greedy" });
+  const data = parsed.data.filter((cells) => cells.some((cell) => cell?.trim()));
+  if (!data.length) {
+    throw new Error(parsed.errors[0] ? `CSV could not be read: ${parsed.errors[0].message}` : "This file is empty. Save your spreadsheet as a CSV with a header row and one row per member.");
+  }
+  // The header may sit below a title row or two, so look in the first 10 rows.
+  const headerIndex = data.slice(0, 10).findIndex(isHeaderRow);
+  if (headerIndex < 0) {
+    throw new Error("Could not find the column headers. The first row should have these headers: full_name, email, chapter, industry (business_name and phone are optional).");
+  }
+  const columns = findColumns(data[headerIndex]!);
+  if (columns.chapter < 0) throw new Error("Missing required column: chapter");
+  if (columns.industry < 0) throw new Error("Missing required column: industry");
+  const values = data.slice(headerIndex + 1);
   if (values.length > CSV_MEMBER_LIMIT) throw new Error(`A CSV can contain at most ${CSV_MEMBER_LIMIT} member rows.`);
   return values.map((cells, index) => {
-    if (cells.length !== headers.length) throw new Error(`Row ${index + 2} has a different number of values than the header.`);
-    const field = (column: string) => cells[normalized.indexOf(matchCsvHeader(column))]?.trim() ?? "";
-    return { row: index + 2, full_name: field("full_name"), email: field("email").toLowerCase(), chapter: field("chapter"), industry: field("industry"), business_name: field("business_name"), phone: field("phone") };
+    const field = (column: number) => (column >= 0 ? cells[column]?.trim() ?? "" : "");
+    const fullName = field(columns.full_name) || [field(columns.first_name), field(columns.last_name)].filter(Boolean).join(" ");
+    return { row: headerIndex + index + 2, full_name: fullName, email: field(columns.email).toLowerCase(), chapter: field(columns.chapter), industry: field(columns.industry), business_name: field(columns.business_name), phone: field(columns.phone) };
   });
 }
 

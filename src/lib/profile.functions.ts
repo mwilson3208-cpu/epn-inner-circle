@@ -61,6 +61,26 @@ export const saveMyProfile = createServerFn({ method: "POST" })
     return toWire(await friendly(() => updateOwnProfile(context.db, context.user.id, clean))) as unknown as MyProfile;
   });
 
+export const getMemberProfile = createServerFn({ method: "GET" })
+  .middleware([requireUser])
+  .inputValidator(z.object({ memberId: z.string().uuid() }))
+  .handler(async ({ data, context }) => {
+    const { getMemberForEdit } = await import("@/server/profile");
+    const { toWire } = await import("@/server/wire");
+    return toWire(await friendly(() => getMemberForEdit(context.db, context.user.id, data.memberId))) as unknown as MyProfile;
+  });
+
+export const saveMemberProfile = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .inputValidator(profileUpdate.extend({ memberId: z.string().uuid(), email: z.string().max(320).optional() }))
+  .handler(async ({ data, context }) => {
+    const { updateMember } = await import("@/server/profile");
+    const { toWire } = await import("@/server/wire");
+    const { memberId, ...rest } = data;
+    const clean = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+    return toWire(await friendly(() => updateMember(context.db, context.user.id, memberId, clean))) as unknown as MyProfile;
+  });
+
 export const uploadMyPhoto = createServerFn({ method: "POST" })
   .middleware([requireUser])
   .inputValidator(z.object({ dataUrl: z.string().max(2_100_000) }))

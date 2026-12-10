@@ -28,7 +28,7 @@ export function MemberCsvImport({ chapters, industries, seats, canAddIndustries 
     setChecking(true);
     try {
       const rows = parseMemberCsv(await file.text());
-      if (!rows.length) throw new Error("No member rows were found in this file.");
+      if (!rows.length) throw new Error("This file has column headers but no member rows under them. Add one row per member below the headers, save as CSV, and choose the file again.");
       const chapterIds = [...new Set(rows.flatMap((row) => {
         const chapter = chapters.find((item) => matchCsvName(item.name) === matchCsvName(row.chapter));
         return chapter ? [chapter.id] : [];

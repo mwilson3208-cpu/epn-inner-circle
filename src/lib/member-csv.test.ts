@@ -26,6 +26,13 @@ describe("CSV member parsing", () => {
   it("requires each mandatory column", () => {
     expect(() => parseMemberCsv("full_name,email,chapter\nJane,jane@example.com,McAllen")).toThrow("industry");
   });
+  it("handles a byte order mark, a title row, common header names and short rows", () => {
+    const csv = '\uFEFFEPN Members,,,,\nFirst Name,Last Name,Email Address,Chapter Name,Industry,Company\nJane,Doe,Jane@Example.com,McAllen,Banking\n';
+    expect(parseMemberCsv(csv)).toEqual([{ row: 3, full_name: "Jane Doe", email: "jane@example.com", chapter: "McAllen", industry: "Banking", business_name: "", phone: "" }]);
+  });
+  it("explains when no header row is found", () => {
+    expect(() => parseMemberCsv("a,b,c\n1,2,3")).toThrow("Could not find the column headers");
+  });
   it("exports error rows with optional fields and a reason", () => {
     const csv = memberCsvText([{ ...member, reason: "Seat occupied" }], true);
     expect(csv).toContain("full_name,email,chapter,industry,business_name,phone,error");

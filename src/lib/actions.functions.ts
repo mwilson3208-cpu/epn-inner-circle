@@ -14,6 +14,7 @@ export const actionSchemas = {
   add_application_note: z.object({ _application: id, _body: text }),
   add_follow_up_note: z.object({ _chapter: id, _member: id, _date: date, _outcome: optText, _note: text }),
   admin_assign_open_member: z.object({ _user: id, _chapter: id, _industry: id }),
+  admin_change_member_industry: z.object({ _membership: id, _industry: id }),
   admin_engagement: z.object({ _chapter: id }),
   admin_move_member: z.object({ _membership: id, _to_chapter: id, _to_industry: id }),
   admin_record_payment: z.object({
@@ -109,6 +110,7 @@ export const runAction = createServerFn({ method: "POST" })
       case "add_application_note": result = await tx((t) => act.addApplicationNote(t, uid, args)); break;
       case "add_follow_up_note": result = await tx((t) => act.addFollowUpNote(t, uid, args)); break;
       case "admin_assign_open_member": result = await tx((t) => act.adminAssignOpenMember(t, uid, args)); break;
+      case "admin_change_member_industry": result = await tx((t) => act.adminChangeMemberIndustry(t, uid, args)); break;
       case "admin_engagement": result = await act.adminEngagement(db, uid, args); break;
       case "admin_move_member": result = await tx((t) => act.adminMoveMember(t, uid, args)); break;
       case "admin_record_payment": result = await tx((t) => act.adminRecordPayment(t, uid, args)); break;

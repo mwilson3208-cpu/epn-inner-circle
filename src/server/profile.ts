@@ -1,8 +1,9 @@
 // A member's own profile: reading it, saving it, and the profile photo.
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { DB } from "./db";
-import { industries, profilePhotos, profiles } from "./db/schema";
-import { isApprovedMember } from "./permissions";
+import { industries, profilePhotos, profiles, users } from "./db/schema";
+import { isAdmin, isApprovedMember, leadsMember } from "./permissions";
+import { isValidEmail, normalizeEmail } from "./accounts";
 
 export class ProfileError extends Error {}
 
@@ -142,4 +143,35 @@ export async function readPhoto(db: DB, viewer: string, owner: string) {
   if (viewer !== owner && !(await isApprovedMember(db, viewer))) return null;
   const [photo] = await db.select().from(profilePhotos).where(eq(profilePhotos.user_id, owner));
   return photo ?? null;
+}
+
+// ---------------------------------------------------------------- editing another member (admins, leaders)
+
+async function assertCanEditMember(db: DB, uid: string, memberId: string) {
+  if (!(await leadsMember(db, uid, memberId))) throw new ProfileError("You can only edit members of chapters you lead.");
+}
+
+export async function getMemberForEdit(db: DB, uid: string, memberId: string) {
+  await assertCanEditMember(db, uid, memberId);
+  return getOwnProfile(db, memberId);
+}
+
+export async function updateMember(db: DB, uid: string, memberId: string, data: ProfileUpdate & { email?: string }) {
+  await assertCanEditMember(db, uid, memberId);
+  if (data.email !== undefined) {
+    const email = normalizeEmail(data.email);
+    const [current] = await db.select({ email: users.email }).from(users).where(eq(users.id, memberId));
+    if (current && current.email !== email) {
+      // A changed sign-in email lets someone take over the account with a reset link, so only admins may do it.
+      if (!(await isAdmin(db, uid))) throw new ProfileError("Only an EPN Administrator can change a member's sign-in email.");
+      if (!isValidEmail(email)) throw new ProfileError("Enter a valid email address.");
+      const [taken] = await db.select({ id: users.id }).from(users).where(and(eq(users.email, email), ne(users.id, memberId)));
+      if (taken) throw new ProfileError("Another account already uses that email.");
+      await db.update(users).set({ email }).where(eq(users.id, memberId));
+      await db.update(profiles).set({ email }).where(eq(profiles.id, memberId));
+    }
+  }
+  const { email: _ignored, ...rest } = data;
+  void _ignored;
+  return updateOwnProfile(db, memberId, rest);
 }

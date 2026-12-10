@@ -369,6 +369,31 @@ export async function adminMoveMember(tx: Tx, uid: string, a: { _membership: str
   return newId;
 }
 
+/** Swap a member to a different open industry seat in the same chapter. */
+export async function adminChangeMemberIndustry(tx: Tx, uid: string, a: { _membership: string; _industry: string }) {
+  const m = await lockMembership(tx, a._membership, true);
+  if (!m) fail("Active membership not found");
+  const mem = m!;
+  await assertChapterManager(tx, uid, mem.chapter_id);
+  const [seat] = await tx
+    .select()
+    .from(industrySeats)
+    .where(and(eq(industrySeats.chapter_id, mem.chapter_id), eq(industrySeats.industry_id, a._industry)))
+    .for("update");
+  if (!seat) fail("That industry has no seat in this chapter");
+  if (seat!.member_id === mem.user_id && seat!.status === "occupied") return mem.id;
+  if (seat!.status !== "open") fail(`That industry seat is ${seat!.status}. Choose an open seat.`);
+  await openSeatsForMember(tx, mem.user_id, mem.chapter_id);
+  await updateSeat(tx, seat!.id, { status: "occupied", member_id: mem.user_id, occupied_since: now() });
+  await tx.update(profiles).set({ industry_id: a._industry }).where(eq(profiles.id, mem.user_id));
+  await audit(tx, uid, "member_industry_changed", "membership", mem.id, {
+    chapter_id: mem.chapter_id,
+    member_id: mem.user_id,
+    industry_id: a._industry,
+  });
+  return mem.id;
+}
+
 export async function adminSetMembership(tx: Tx, uid: string, a: { _membership: string; _status: "active" | "paused" | "ended" }) {
   const m = await lockMembership(tx, a._membership, false);
   if (!m) fail("Membership not found");
