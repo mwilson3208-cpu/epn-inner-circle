@@ -346,6 +346,62 @@ export const getChapterLeaders = createServerFn({ method: "GET" })
     return toWire(rows) as unknown as Row<"chapter_leaders">[];
   });
 
+export type ChapterRosterMember = {
+  membership_id: string;
+  chapter_id: string;
+  user_id: string;
+  status: "active" | "paused";
+  full_name: string | null;
+  email: string | null;
+  industry_name: string | null;
+};
+export type ChapterOpenSeat = { chapter_id: string; industry_id: string; industry_name: string };
+
+/** Chapters screen: who is in each chapter, which industry seats are open, and who already holds a seat anywhere. */
+export const getChapterRosters = createServerFn({ method: "GET" })
+  .middleware([requireUser])
+  .handler(async ({ context }) => {
+    const { and, asc, eq, inArray, ne, s } = await helpers();
+    const { db, user } = context;
+    const scope = await managedScope(db, user.id);
+    if (scope !== null && !scope.length) return { members: [] as ChapterRosterMember[], openSeats: [] as ChapterOpenSeat[], seatHolders: [] as string[] };
+    const memberRows = await db
+      .select({
+        membership_id: s.chapterMemberships.id,
+        chapter_id: s.chapterMemberships.chapter_id,
+        user_id: s.chapterMemberships.user_id,
+        status: s.chapterMemberships.status,
+        full_name: s.profiles.full_name,
+        email: s.profiles.email,
+        industry_name: s.industries.name,
+      })
+      .from(s.chapterMemberships)
+      .leftJoin(s.profiles, eq(s.profiles.id, s.chapterMemberships.user_id))
+      .leftJoin(s.industries, eq(s.industries.id, s.profiles.industry_id))
+      .where(and(ne(s.chapterMemberships.status, "ended"), scope === null ? undefined : inArray(s.chapterMemberships.chapter_id, scope)))
+      .orderBy(asc(s.profiles.full_name));
+    const seatRows = await db
+      .select({ chapter_id: s.industrySeats.chapter_id, industry_id: s.industrySeats.industry_id, industry_name: s.industries.name })
+      .from(s.industrySeats)
+      .innerJoin(s.industries, eq(s.industries.id, s.industrySeats.industry_id))
+      .where(and(eq(s.industrySeats.status, "open"), scope === null ? undefined : inArray(s.industrySeats.chapter_id, scope)))
+      .orderBy(asc(s.industries.name));
+    const holders = await db
+      .select({ member_id: s.industrySeats.member_id })
+      .from(s.industrySeats)
+      .where(eq(s.industrySeats.status, "occupied"));
+    let seatHolders = holders.map((h) => h.member_id).filter((id): id is string => !!id);
+    if (scope !== null) {
+      // Leaders only learn about people they can already see: themselves and members of chapters they lead.
+      const visible = new Set([user.id, ...(await db
+        .select({ user_id: s.chapterMemberships.user_id })
+        .from(s.chapterMemberships)
+        .where(inArray(s.chapterMemberships.chapter_id, scope))).map((r) => r.user_id)]);
+      seatHolders = seatHolders.filter((id) => visible.has(id));
+    }
+    return { members: memberRows as ChapterRosterMember[], openSeats: seatRows as ChapterOpenSeat[], seatHolders };
+  });
+
 export const getChapterMembershipSummary = createServerFn({ method: "GET" })
   .middleware([requireUser])
   .handler(async ({ context }) => {
