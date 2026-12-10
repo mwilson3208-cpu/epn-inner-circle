@@ -10,7 +10,7 @@ const { getDb, closeDb } = await import("./db");
 const { runMigrations } = await import("./db/migrate");
 const s = await import("./db/schema");
 const { createAccount } = await import("./accounts");
-const { createMemberAccountCore, checkImportEmailsCore } = await import("./members");
+const { createMemberAccountCore, checkImportEmailsCore, inviteAdminCore } = await import("./members");
 const act = await import("./actions");
 const { hashPassword, verifyPassword } = await import("./auth/password");
 
@@ -267,6 +267,18 @@ describe("roles and removal", () => {
     // ...and back to a proxy, which releases the seat
     await db.transaction((tx) => act.adminSetMemberProxy(tx, admin, { _membership: pm!.id, _proxy_for: member, _industry: null }));
     expect((await seatOf(chapterB, open!.industry_id)).status).toBe("open");
+  });
+
+  it("lets an admin add another admin, who cannot remove themselves or the main account", async () => {
+    const result = await inviteAdminCore(db, admin, { fullName: "Second Admin", email: "Admin2@Example.com" });
+    expect(result.created).toBe(true);
+    const [second] = await db.select().from(s.users).where(eq(s.users.email, "admin2@example.com"));
+    expect(await (await import("./permissions")).isAdmin(db, second!.id)).toBe(true);
+    await expect(db.transaction((tx) => act.adminSetRole(tx, second!.id, { _user: admin, _role: "epn_admin", _assign: false }))).rejects.toThrow("permanent");
+    await expect(db.transaction((tx) => act.adminSetRole(tx, second!.id, { _user: second!.id, _role: "epn_admin", _assign: false }))).rejects.toThrow("your own");
+    await db.transaction((tx) => act.adminSetRole(tx, admin, { _user: second!.id, _role: "epn_admin", _assign: false }));
+    expect(await (await import("./permissions")).isAdmin(db, second!.id)).toBe(false);
+    await expect(inviteAdminCore(db, second!.id, { fullName: "X", email: "x9@example.com" })).rejects.toThrow("Administrator access");
   });
 
   it("deletes a former member's personal data and account", async () => {

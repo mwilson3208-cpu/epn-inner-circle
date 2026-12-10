@@ -54,6 +54,7 @@ import {
   type AppRole,
 } from "./db/schema";
 import { assertAdmin, assertChapterManager, countAdmins, isAdmin } from "./permissions";
+import { isPermanentAdminEmail } from "./accounts";
 
 type Q = DB | Tx;
 
@@ -798,6 +799,11 @@ export async function adminSetRole(
     // Lock the admin rows so two removals at once cannot remove the last administrator.
     await tx.select({ id: userRoles.id }).from(userRoles).where(eq(userRoles.role, "epn_admin")).for("update");
     if (a._role === "epn_admin" && (await countAdmins(tx)) <= 1) fail("The last EPN Administrator cannot be removed");
+    if (a._role === "epn_admin") {
+      if (a._user === uid) fail("You cannot remove your own administrator rights. Ask another administrator.");
+      const [target] = await tx.select({ email: users.email }).from(users).where(eq(users.id, a._user));
+      if (isPermanentAdminEmail(target?.email)) fail("This is the main EPN account. Its administrator rights are permanent.");
+    }
     if (a._role === "chapter_leader") {
       await tx.delete(chapterLeaders).where(and(eq(chapterLeaders.user_id, a._user), eq(chapterLeaders.chapter_id, chapter!)));
     }

@@ -1,7 +1,7 @@
 // Adding members by hand or from a CSV import, checking import emails, and deleting former members.
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { DB } from "./db";
-import { chapterMemberships, passwordResets, profiles, users } from "./db/schema";
+import { auditLog, chapterMemberships, passwordResets, profiles, userRoles, users } from "./db/schema";
 import { createAccount, isValidEmail, normalizeEmail } from "./accounts";
 import { adminAddProxyMember, adminAssignOpenMember, resolveMemberIndustry, normalizeName } from "./actions";
 import { isAdmin, isChapterLeader, ledChapterIds } from "./permissions";
@@ -70,23 +70,44 @@ export async function createMemberAccountCore(db: DB, uid: string, data: AddMemb
     return id;
   });
 
-  // Invite the member to choose a password. Valid for 7 days.
-  let emailSent = false;
-  if (mailConfigured()) {
-    const token = newToken();
-    await db.insert(passwordResets).values({ id: hashToken(token), user_id: userId, expires_at: new Date(Date.now() + 7 * 86400_000) });
-    try {
-      await sendMail(
-        email,
-        "Welcome to the EPN Inner Circle",
-        `Hi ${fullName},\n\nYou have been added to the EPN Inner Circle. Use this link to choose your password and sign in. It works for 7 days.\n\n${appUrl(`/reset-password?token=${encodeURIComponent(token)}`)}\n\nAfter it expires, use "Forgot your password?" on the sign-in page.\n\nEPN Inner Circle`,
-      );
-      emailSent = true;
-    } catch (err) {
-      console.error("[mail] welcome email failed", err);
-    }
-  }
+  const emailSent = await sendWelcomeEmail(db, userId, email, fullName, "You have been added to the EPN Inner Circle.");
   return { userId, emailSent };
+}
+
+/** Email a 7-day link to choose a password. Returns whether the email was sent. */
+async function sendWelcomeEmail(db: DB, userId: string, email: string, fullName: string, intro: string) {
+  if (!mailConfigured()) return false;
+  const token = newToken();
+  await db.insert(passwordResets).values({ id: hashToken(token), user_id: userId, expires_at: new Date(Date.now() + 7 * 86400_000) });
+  try {
+    await sendMail(
+      email,
+      "Welcome to the EPN Inner Circle",
+      `Hi ${fullName},\n\n${intro} Use this link to choose your password and sign in. It works for 7 days.\n\n${appUrl(`/reset-password?token=${encodeURIComponent(token)}`)}\n\nAfter it expires, use "Forgot your password?" on the sign-in page.\n\nEPN Inner Circle`,
+    );
+    return true;
+  } catch (err) {
+    console.error("[mail] welcome email failed", err);
+    return false;
+  }
+}
+
+/** Make someone an EPN Administrator by name and email, creating their account if needed. */
+export async function inviteAdminCore(db: DB, uid: string, data: { fullName: string; email: string }) {
+  const email = normalizeEmail(data.email);
+  const fullName = data.fullName.trim();
+  if (!isValidEmail(email) || !fullName) throw new Error("Enter a full name and a valid email.");
+  if (!(await isAdmin(db, uid))) throw new Error("EPN Administrator access required.");
+  const result = await db.transaction(async (tx) => {
+    const [existing] = await tx.select({ id: users.id }).from(users).where(eq(sql`lower(${users.email})`, email));
+    const id = existing?.id ?? (await createAccount(tx, { email, fullName, password: null, mustResetPassword: true }));
+    await tx.insert(userRoles).ignore().values({ user_id: id, role: "epn_admin" });
+    await tx.delete(userRoles).where(and(eq(userRoles.user_id, id), eq(userRoles.role, "applicant")));
+    await tx.insert(auditLog).values({ actor_id: uid, action: "role_assigned", target_type: "user", target_id: id, details: { role: "epn_admin", invited: !existing } });
+    return { id, created: !existing };
+  });
+  const emailSent = result.created ? await sendWelcomeEmail(db, result.id, email, fullName, "You have been made an administrator of the EPN Inner Circle.") : false;
+  return { created: result.created, emailSent };
 }
 
 /** Which of these emails already have accounts. Leaders only learn about people they can already see. */

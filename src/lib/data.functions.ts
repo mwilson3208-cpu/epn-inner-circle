@@ -252,7 +252,7 @@ export const getApplicationsPage = createServerFn({ method: "GET" })
 export const getRolesPage = createServerFn({ method: "GET" })
   .middleware([requireUser])
   .handler(async ({ context }) => {
-    const { desc, s, perm, toWire } = await helpers();
+    const { desc, inArray, s, perm, toWire } = await helpers();
     const { db, user } = context;
     await perm.assertAdmin(db, user.id);
     const [roles, leaders, audit] = await Promise.all([
@@ -260,7 +260,12 @@ export const getRolesPage = createServerFn({ method: "GET" })
       db.select().from(s.chapterLeaders),
       db.select().from(s.auditLog).orderBy(desc(s.auditLog.created_at)).limit(200),
     ]);
-    return toWire({ roles, leaders, audit }) as unknown as {
+    const { isPermanentAdminEmail } = await import("@/server/accounts");
+    const adminIds = roles.filter((r) => r.role === "epn_admin").map((r) => r.user_id);
+    const adminUsers = adminIds.length ? await db.select({ id: s.users.id, email: s.users.email }).from(s.users).where(inArray(s.users.id, adminIds)) : [];
+    const permanentAdminIds = adminUsers.filter((u) => isPermanentAdminEmail(u.email)).map((u) => u.id);
+    return toWire({ roles, leaders, audit, permanentAdminIds }) as unknown as {
+      permanentAdminIds: string[];
       roles: Row<"user_roles">[];
       leaders: Row<"chapter_leaders">[];
       audit: Row<"audit_log">[];

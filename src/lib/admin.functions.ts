@@ -48,3 +48,13 @@ export const deleteFormerMemberAccount = createServerFn({ method: "POST" })
     await context.db.transaction((tx) => deleteFormerMember(tx, context.user.id, { _user: data.userId }));
     return { deleted: true };
   });
+
+export const inviteAdmin = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .inputValidator((input: { fullName: string; email: string }) =>
+    z.object({ fullName: z.string().max(255), email: z.string().max(320) }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { inviteAdminCore } = await import("@/server/members");
+    return inviteAdminCore(context.db, context.user.id, data);
+  });

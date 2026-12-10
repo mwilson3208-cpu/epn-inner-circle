@@ -15,6 +15,11 @@ export function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 255;
 }
 
+/** Accounts named in ADMIN_EMAILS are permanent administrators: their admin role cannot be removed. */
+export function isPermanentAdminEmail(email: string | null | undefined): boolean {
+  return !!email && founderEmails().includes(normalizeEmail(email));
+}
+
 function founderEmails(): string[] {
   return (process.env["ADMIN_EMAILS"] ?? DEFAULT_ADMIN_EMAIL)
     .split(",")
