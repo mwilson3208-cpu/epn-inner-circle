@@ -1,5 +1,5 @@
 // A member's own goals, goal progress notes, and weekly check-ins.
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { DB } from "./db";
 import { chapterMemberships, chapters, checkins, goalUpdates, goals } from "./db/schema";
 import { isApprovedMember } from "./permissions";
@@ -25,6 +25,7 @@ async function memberChapter(db: DB, uid: string) {
     .from(chapterMemberships)
     .innerJoin(chapters, eq(chapters.id, chapterMemberships.chapter_id))
     .where(and(eq(chapterMemberships.user_id, uid), eq(chapterMemberships.status, "active")))
+    .orderBy(asc(chapterMemberships.started_at), asc(chapterMemberships.id))
     .limit(1);
   return row ?? null;
 }

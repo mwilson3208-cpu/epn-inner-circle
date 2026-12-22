@@ -48,6 +48,7 @@ export interface Me {
   fullName: string;
   roles: Row<"user_roles">["role"][];
   chapterId: string | null;
+  /** For display: the chapter, "A + B" for two, or "3 chapters". */
   chapterName: string | null;
   timezone: string;
   /** Changes when the profile photo changes; null when there is no photo. */
@@ -57,16 +58,18 @@ export interface Me {
 export const getMe = createServerFn({ method: "GET" })
   .middleware([requireUser])
   .handler(async ({ context }): Promise<Me> => {
-    const { eq, and, s } = await helpers();
+    const { eq, and, asc, s } = await helpers();
     const { db, user } = context;
     const [profile] = await db.select({ full_name: s.profiles.full_name }).from(s.profiles).where(eq(s.profiles.id, user.id));
     const [photo] = await db.select({ updated_at: s.profilePhotos.updated_at }).from(s.profilePhotos).where(eq(s.profilePhotos.user_id, user.id));
-    const [membership] = await db
+    // Administrators can belong to several chapters; the first one joined is their home chapter.
+    const memberships = await db
       .select({ chapter_id: s.chapterMemberships.chapter_id, name: s.chapters.name, timezone: s.chapters.timezone })
       .from(s.chapterMemberships)
       .innerJoin(s.chapters, eq(s.chapters.id, s.chapterMemberships.chapter_id))
       .where(and(eq(s.chapterMemberships.user_id, user.id), eq(s.chapterMemberships.status, "active")))
-      .limit(1);
+      .orderBy(asc(s.chapterMemberships.started_at), asc(s.chapterMemberships.id));
+    const membership = memberships[0];
     // Keep "last seen" fresh for engagement reports.
     await db.update(s.profiles).set({ last_seen_at: new Date() }).where(eq(s.profiles.id, user.id));
     return {
@@ -75,7 +78,7 @@ export const getMe = createServerFn({ method: "GET" })
       fullName: profile?.full_name || user.fullName || "",
       roles: user.roles,
       chapterId: membership?.chapter_id ?? null,
-      chapterName: membership?.name ?? null,
+      chapterName: memberships.length > 2 ? `${memberships.length} chapters` : memberships.map((m) => m.name).join(" + ") || null,
       timezone: membership?.timezone ?? "America/Chicago",
       photoVersion: photo ? photo.updated_at.getTime() : null,
     };
@@ -362,7 +365,9 @@ export type ChapterRosterMember = {
   status: "active" | "paused";
   full_name: string | null;
   email: string | null;
+  /** The seat they hold in this chapter; "Admin" for an administrator using the Admin seat. */
   industry_name: string | null;
+  admin_seat: boolean;
 };
 export type ChapterOpenSeat = { chapter_id: string; industry_id: string; industry_name: string };
 
@@ -373,7 +378,7 @@ export const getChapterRosters = createServerFn({ method: "GET" })
     const { and, asc, eq, inArray, ne, s } = await helpers();
     const { db, user } = context;
     const scope = await managedScope(db, user.id);
-    if (scope !== null && !scope.length) return { members: [] as ChapterRosterMember[], openSeats: [] as ChapterOpenSeat[], seatHolders: [] as string[] };
+    if (scope !== null && !scope.length) return { members: [] as ChapterRosterMember[], openSeats: [] as ChapterOpenSeat[], seatHolders: [] as string[], adminIds: [] as string[] };
     const memberRows = await db
       .select({
         membership_id: s.chapterMemberships.id,
@@ -383,12 +388,17 @@ export const getChapterRosters = createServerFn({ method: "GET" })
         full_name: s.profiles.full_name,
         email: s.profiles.email,
         industry_name: s.industries.name,
+        proxy_for: s.chapterMemberships.proxy_for,
       })
       .from(s.chapterMemberships)
       .leftJoin(s.profiles, eq(s.profiles.id, s.chapterMemberships.user_id))
-      .leftJoin(s.industries, eq(s.industries.id, s.profiles.industry_id))
+      .leftJoin(
+        s.industrySeats,
+        and(eq(s.industrySeats.member_id, s.chapterMemberships.user_id), eq(s.industrySeats.chapter_id, s.chapterMemberships.chapter_id)),
+      )
+      .leftJoin(s.industries, eq(s.industries.id, s.industrySeats.industry_id))
       .where(and(ne(s.chapterMemberships.status, "ended"), scope === null ? undefined : inArray(s.chapterMemberships.chapter_id, scope)))
-      .orderBy(asc(s.profiles.full_name));
+      .orderBy(asc(s.profiles.full_name), asc(s.chapterMemberships.started_at), asc(s.chapterMemberships.id));
     const seatRows = await db
       .select({ chapter_id: s.industrySeats.chapter_id, industry_id: s.industrySeats.industry_id, industry_name: s.industries.name })
       .from(s.industrySeats)
@@ -399,6 +409,13 @@ export const getChapterRosters = createServerFn({ method: "GET" })
       .select({ member_id: s.industrySeats.member_id })
       .from(s.industrySeats)
       .where(eq(s.industrySeats.status, "occupied"));
+    const allAdmins = (await db.select({ user_id: s.userRoles.user_id }).from(s.userRoles).where(eq(s.userRoles.role, "epn_admin"))).map((r) => r.user_id);
+    // Administrators can join several chapters. Only administrators get the full list of them.
+    const adminIds = scope === null ? allAdmins : [];
+    const members: ChapterRosterMember[] = memberRows.map(({ proxy_for, ...m }) => {
+      const admin_seat = !m.industry_name && !proxy_for && allAdmins.includes(m.user_id);
+      return { ...m, status: m.status as ChapterRosterMember["status"], admin_seat, industry_name: admin_seat ? "Admin" : m.industry_name };
+    });
     let seatHolders = holders.map((h) => h.member_id).filter((id): id is string => !!id);
     if (scope !== null) {
       // Leaders only learn about people they can already see: themselves and members of chapters they lead.
@@ -408,7 +425,7 @@ export const getChapterRosters = createServerFn({ method: "GET" })
         .where(inArray(s.chapterMemberships.chapter_id, scope))).map((r) => r.user_id)]);
       seatHolders = seatHolders.filter((id) => visible.has(id));
     }
-    return { members: memberRows as ChapterRosterMember[], openSeats: seatRows as ChapterOpenSeat[], seatHolders };
+    return { members, openSeats: seatRows as ChapterOpenSeat[], seatHolders, adminIds };
   });
 
 export const getChapterMembershipSummary = createServerFn({ method: "GET" })
@@ -499,7 +516,7 @@ export const getMembersPage = createServerFn({ method: "GET" })
   .middleware([requireUser])
   .validator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
   .handler(async ({ data, context }) => {
-    const { desc, inArray, s, toWire } = await helpers();
+    const { and, desc, eq, inArray, s, toWire } = await helpers();
     const { db, user } = context;
     const scope = await managedScope(db, user.id, data.chapter);
     const visible = await managedScope(db, user.id);
@@ -515,7 +532,16 @@ export const getMembersPage = createServerFn({ method: "GET" })
           db.select().from(s.industrySeats).where(visible === null ? undefined : inArray(s.industrySeats.chapter_id, visible)),
           db.select().from(s.chapterLeaders).where(visible === null ? undefined : inArray(s.chapterLeaders.chapter_id, visible)),
         ]);
-    return toWire({ memberships, seats, leaders }) as unknown as {
+    // Which of the people listed are administrators, who can use the Admin seat.
+    const listed = [...new Set(memberships.map((m) => m.user_id))];
+    const adminIds = listed.length
+      ? (await db
+          .select({ user_id: s.userRoles.user_id })
+          .from(s.userRoles)
+          .where(and(eq(s.userRoles.role, "epn_admin"), inArray(s.userRoles.user_id, listed)))).map((r) => r.user_id)
+      : [];
+    return toWire({ memberships, seats, leaders, adminIds }) as unknown as {
+      adminIds: string[];
       memberships: Row<"chapter_memberships">[];
       seats: Row<"industry_seats">[];
       leaders: Row<"chapter_leaders">[];

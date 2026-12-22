@@ -56,6 +56,7 @@ import {
 } from "./db/schema";
 import { assertAdmin, assertChapterManager, countAdmins, isAdmin } from "./permissions";
 import { isPermanentAdminEmail } from "./accounts";
+import { ADMIN_SEAT } from "@/lib/member-industries";
 
 type Q = DB | Tx;
 
@@ -134,6 +135,7 @@ async function openSeatsForMember(db: Q, memberId: string, chapterId: string) {
       .where(and(eq(seatWaitlist.chapter_id, chapterId), inArray(seatWaitlist.industry_id, seats.map((s) => s.industry_id))));
     for (const s of seats) await updateSeat(db, s.id, { status: "open" });
   }
+  return seats.length > 0;
 }
 
 async function endPairingsFor(db: Q, memberId: string, chapterId: string) {
@@ -166,6 +168,31 @@ async function addRole(db: Q, userId: string, role: AppRole) {
   await db.insert(userRoles).ignore().values({ user_id: userId, role });
 }
 
+/** Their profile shows the industry of the seat they have held longest, or none without a seat. */
+async function syncProfileIndustry(db: Q, userId: string) {
+  const [seat] = await db
+    .select({ industry_id: industrySeats.industry_id })
+    .from(industrySeats)
+    .where(and(eq(industrySeats.member_id, userId), eq(industrySeats.status, "occupied")))
+    .orderBy(asc(industrySeats.occupied_since), asc(industrySeats.id))
+    .limit(1);
+  await db.update(profiles).set({ industry_id: seat?.industry_id ?? null }).where(eq(profiles.id, userId));
+}
+
+/** Members belong to one chapter at a time. Administrators may belong to several. */
+async function assertMayJoin(tx: Tx, user: string, chapter: string) {
+  // Lock the account so two assignments at once cannot both pass this check.
+  await tx.select({ id: users.id }).from(users).where(eq(users.id, user)).for("update");
+  if (await isAdmin(tx, user)) return;
+  const [other] = await tx
+    .select({ name: chapters.name })
+    .from(chapterMemberships)
+    .innerJoin(chapters, eq(chapters.id, chapterMemberships.chapter_id))
+    .where(and(eq(chapterMemberships.user_id, user), ne(chapterMemberships.chapter_id, chapter), ne(chapterMemberships.status, "ended")))
+    .limit(1);
+  if (other) fail(`This person already belongs to ${other.name}. Only administrators can be in more than one chapter.`);
+}
+
 async function lockMembership(db: Tx, id: string, notEnded: boolean) {
   const [m] = await db
     .select()
@@ -182,6 +209,12 @@ async function assertMayAssignSelf(db: Q, uid: string, user: string) {
   if (user === uid && !(await isAdmin(db, uid))) {
     fail("You cannot assign a seat to yourself. Another leader or an EPN Administrator must do this.");
   }
+}
+
+/** The Admin seat is only for administrators, and only administrators hand it out. */
+async function assertMayUseAdminSeat(db: Q, uid: string, user: string) {
+  await assertAdmin(db, uid);
+  if (!(await isAdmin(db, user))) fail("Only administrators can use the Admin seat. Choose an industry seat.");
 }
 
 export async function assignMemberToSeat(
@@ -213,16 +246,25 @@ export async function assignMemberToSeat(
   const other = await tx
     .select({ id: industrySeats.id })
     .from(industrySeats)
-    .where(and(eq(industrySeats.member_id, user), eq(industrySeats.status, "occupied"), ne(industrySeats.id, seat.id)))
+    .where(
+      and(
+        eq(industrySeats.member_id, user),
+        eq(industrySeats.status, "occupied"),
+        ne(industrySeats.id, seat.id),
+        // Administrators may hold one seat in each chapter they belong to.
+        (await isAdmin(tx, user)) ? eq(industrySeats.chapter_id, chapter) : undefined,
+      ),
+    )
     .limit(1);
   if (other.length) fail("This member already holds an industry seat");
 
   await updateSeat(tx, seat.id, { status: "occupied", member_id: user, occupied_since: seat.occupied_since ?? now() });
-  return activateMembership(tx, user, chapter, industry, null);
+  return activateMembership(tx, user, chapter, null);
 }
 
 /** Create or reactivate a user's chapter membership, as a seated member or as a proxy. */
-async function activateMembership(tx: Tx, user: string, chapter: string, industry: string | null, proxyFor: string | null): Promise<string> {
+async function activateMembership(tx: Tx, user: string, chapter: string, proxyFor: string | null): Promise<string> {
+  await assertMayJoin(tx, user, chapter);
   const [existing] = await tx
     .select({ id: chapterMemberships.id })
     .from(chapterMemberships)
@@ -255,7 +297,8 @@ async function activateMembership(tx: Tx, user: string, chapter: string, industr
   }
   await addRole(tx, user, "member");
   await tx.delete(userRoles).where(and(eq(userRoles.user_id, user), eq(userRoles.role, "applicant")));
-  await tx.update(profiles).set({ industry_id: industry, is_former_member: false }).where(eq(profiles.id, user));
+  await tx.update(profiles).set({ is_former_member: false }).where(eq(profiles.id, user));
+  await syncProfileIndustry(tx, user);
   const chats = await tx
     .select({ id: conversations.id })
     .from(conversations)
@@ -279,6 +322,18 @@ export async function adminAssignMember(tx: Tx, uid: string, a: { _user: string;
 export async function adminAssignOpenMember(tx: Tx, uid: string, a: { _user: string; _chapter: string; _industry: string }) {
   await assertChapterManager(tx, uid, a._chapter);
   await assertMayAssignSelf(tx, uid, a._user);
+  if (a._industry === ADMIN_SEAT) {
+    await assertMayUseAdminSeat(tx, uid, a._user);
+    const [there] = await tx
+      .select({ id: chapterMemberships.id })
+      .from(chapterMemberships)
+      .where(and(eq(chapterMemberships.user_id, a._user), eq(chapterMemberships.chapter_id, a._chapter), ne(chapterMemberships.status, "ended")))
+      .limit(1);
+    if (there) fail("They already belong to that chapter");
+    const m = await activateMembership(tx, a._user, a._chapter, null);
+    await audit(tx, uid, "member_added", "membership", m, { chapter_id: a._chapter, member_id: a._user, admin_seat: true });
+    return m;
+  }
   const [seat] = await tx
     .select()
     .from(industrySeats)
@@ -346,12 +401,21 @@ export async function adminMoveMember(tx: Tx, uid: string, a: { _membership: str
   await assertChapterManager(tx, uid, mem.chapter_id);
   await assertChapterManager(tx, uid, a._to_chapter);
   if (mem.chapter_id === a._to_chapter) fail("Choose a different chapter");
+  const [there] = await tx
+    .select({ id: chapterMemberships.id })
+    .from(chapterMemberships)
+    .where(
+      and(eq(chapterMemberships.user_id, mem.user_id), eq(chapterMemberships.chapter_id, a._to_chapter), ne(chapterMemberships.status, "ended")),
+    )
+    .limit(1);
+  if (there) fail("They already belong to that chapter");
   if (mem.proxy_for) fail("A proxy stays in the chapter of the member they stand in for");
   const leads = await tx
     .select({ id: chapterLeaders.id })
     .from(chapterLeaders)
     .where(and(eq(chapterLeaders.user_id, mem.user_id), eq(chapterLeaders.chapter_id, mem.chapter_id)))
     .limit(1);
+  if (a._to_industry === ADMIN_SEAT) await assertMayUseAdminSeat(tx, uid, mem.user_id);
   if (leads.length && !(await isAdmin(tx, uid))) fail("An EPN Administrator must move a Chapter Leader");
   await openSeatsForMember(tx, mem.user_id, mem.chapter_id);
   await endPairingsFor(tx, mem.user_id, mem.chapter_id);
@@ -374,7 +438,10 @@ export async function adminMoveMember(tx: Tx, uid: string, a: { _membership: str
     .where(eq(chapterMemberships.id, mem.id));
   await tx.delete(chapterLeaders).where(and(eq(chapterLeaders.user_id, mem.user_id), eq(chapterLeaders.chapter_id, mem.chapter_id)));
   await dropLeaderRoleIfNoChapters(tx, mem.user_id);
-  const newId = await assignMemberToSeat(tx, uid, mem.user_id, a._to_chapter, a._to_industry, null);
+  const newId =
+    a._to_industry === ADMIN_SEAT
+      ? await activateMembership(tx, mem.user_id, a._to_chapter, null)
+      : await assignMemberToSeat(tx, uid, mem.user_id, a._to_chapter, a._to_industry, null);
   await audit(tx, uid, "member_moved", "membership", newId, {
     chapter_id: a._to_chapter,
     from_chapter_id: mem.chapter_id,
@@ -401,8 +468,7 @@ export async function adminAddProxyMember(tx: Tx, uid: string, a: { _user: strin
   await assertChapterManager(tx, uid, a._chapter);
   if (a._user === uid) fail("You cannot add yourself. No member was added.");
   await assertProxyTarget(tx, a._chapter, a._proxy_for, a._user);
-  const m = await activateMembership(tx, a._user, a._chapter, null, a._proxy_for);
-  await tx.update(profiles).set({ industry_id: null }).where(eq(profiles.id, a._user));
+  const m = await activateMembership(tx, a._user, a._chapter, a._proxy_for);
   await audit(tx, uid, "proxy_added", "membership", m, { chapter_id: a._chapter, member_id: a._user, proxy_for: a._proxy_for });
   return m;
 }
@@ -418,16 +484,28 @@ export async function adminSetMemberProxy(tx: Tx, uid: string, a: { _membership:
     const proxies = await tx
       .select({ id: chapterMemberships.id })
       .from(chapterMemberships)
-      .where(and(eq(chapterMemberships.proxy_for, mem.user_id), ne(chapterMemberships.status, "ended")))
+      .where(
+        and(
+          eq(chapterMemberships.proxy_for, mem.user_id),
+          eq(chapterMemberships.chapter_id, mem.chapter_id),
+          ne(chapterMemberships.status, "ended"),
+        ),
+      )
       .limit(1);
     if (proxies.length) fail("Other people are proxies for this member. Change them first.");
     await openSeatsForMember(tx, mem.user_id, mem.chapter_id);
     await tx.update(chapterMemberships).set({ proxy_for: a._proxy_for }).where(eq(chapterMemberships.id, mem.id));
-    await tx.update(profiles).set({ industry_id: null }).where(eq(profiles.id, mem.user_id));
+    await syncProfileIndustry(tx, mem.user_id);
     await audit(tx, uid, "member_proxy_set", "membership", mem.id, { member_id: mem.user_id, proxy_for: a._proxy_for });
     return mem.id;
   }
   if (!a._industry) fail("Choose an open industry seat to make this person a full member");
+  if (a._industry === ADMIN_SEAT) {
+    await assertMayUseAdminSeat(tx, uid, mem.user_id);
+    await tx.update(chapterMemberships).set({ proxy_for: null }).where(eq(chapterMemberships.id, mem.id));
+    await audit(tx, uid, "member_proxy_cleared", "membership", mem.id, { member_id: mem.user_id, admin_seat: true });
+    return mem.id;
+  }
   const [seat] = await tx
     .select()
     .from(industrySeats)
@@ -436,7 +514,7 @@ export async function adminSetMemberProxy(tx: Tx, uid: string, a: { _membership:
   if (!seat || seat.status !== "open") fail("That industry seat is not open. Choose an open seat.");
   await updateSeat(tx, seat!.id, { status: "occupied", member_id: mem.user_id, occupied_since: now() });
   await tx.update(chapterMemberships).set({ proxy_for: null }).where(eq(chapterMemberships.id, mem.id));
-  await tx.update(profiles).set({ industry_id: a._industry }).where(eq(profiles.id, mem.user_id));
+  await syncProfileIndustry(tx, mem.user_id);
   await audit(tx, uid, "member_proxy_cleared", "membership", mem.id, { member_id: mem.user_id, industry_id: a._industry });
   return mem.id;
 }
@@ -447,6 +525,14 @@ export async function adminChangeMemberIndustry(tx: Tx, uid: string, a: { _membe
   const mem = m!;
   await assertChapterManager(tx, uid, mem.chapter_id);
   if (mem.proxy_for) fail("This person is a proxy and holds no industry seat");
+  if (a._industry === ADMIN_SEAT) {
+    await assertMayUseAdminSeat(tx, uid, mem.user_id);
+    if (!(await openSeatsForMember(tx, mem.user_id, mem.chapter_id))) return mem.id;
+    await syncProfileIndustry(tx, mem.user_id);
+    await notifyAdmins(tx, "An industry seat opened", "An administrator switched to the Admin seat. Review the waiting list.", "/admin/seats");
+    await audit(tx, uid, "member_industry_changed", "membership", mem.id, { chapter_id: mem.chapter_id, member_id: mem.user_id, admin_seat: true });
+    return mem.id;
+  }
   const [seat] = await tx
     .select()
     .from(industrySeats)
@@ -457,7 +543,7 @@ export async function adminChangeMemberIndustry(tx: Tx, uid: string, a: { _membe
   if (seat!.status !== "open") fail(`That industry seat is ${seat!.status}. Choose an open seat.`);
   await openSeatsForMember(tx, mem.user_id, mem.chapter_id);
   await updateSeat(tx, seat!.id, { status: "occupied", member_id: mem.user_id, occupied_since: now() });
-  await tx.update(profiles).set({ industry_id: a._industry }).where(eq(profiles.id, mem.user_id));
+  await syncProfileIndustry(tx, mem.user_id);
   await audit(tx, uid, "member_industry_changed", "membership", mem.id, {
     chapter_id: mem.chapter_id,
     member_id: mem.user_id,
@@ -490,25 +576,35 @@ export async function adminRemoveMember(tx: Tx, uid: string, a: { _membership: s
     .update(chapterMemberships)
     .set({ status: "ended", ended_at: now(), end_reason: reason, payment_status: "canceled" })
     .where(eq(chapterMemberships.id, mem.id));
-  await openSeatsForMember(tx, mem.user_id, mem.chapter_id);
+  const seatOpened = await openSeatsForMember(tx, mem.user_id, mem.chapter_id);
   await endPairingsFor(tx, mem.user_id, mem.chapter_id);
+  // Someone still in another chapter only leaves this chapter's conversations.
+  const [elsewhere] = await tx
+    .select({ id: chapterMemberships.id })
+    .from(chapterMemberships)
+    .where(and(eq(chapterMemberships.user_id, mem.user_id), ne(chapterMemberships.status, "ended")))
+    .limit(1);
   await tx
     .update(conversationParticipants)
     .set({ left_at: now() })
-    .where(and(eq(conversationParticipants.user_id, mem.user_id), sql`${conversationParticipants.left_at} is null`));
+    .where(
+      and(
+        eq(conversationParticipants.user_id, mem.user_id),
+        sql`${conversationParticipants.left_at} is null`,
+        elsewhere
+          ? inArray(
+              conversationParticipants.conversation_id,
+              tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.chapter_id, mem.chapter_id)),
+            )
+          : undefined,
+      ),
+    );
   await tx.delete(chapterLeaders).where(and(eq(chapterLeaders.user_id, mem.user_id), eq(chapterLeaders.chapter_id, mem.chapter_id)));
-  const active = await tx
-    .select({ id: chapterMemberships.id })
-    .from(chapterMemberships)
-    .where(and(eq(chapterMemberships.user_id, mem.user_id), eq(chapterMemberships.status, "active")))
-    .limit(1);
-  if (!active.length) await tx.delete(userRoles).where(and(eq(userRoles.user_id, mem.user_id), eq(userRoles.role, "member")));
+  if (!elsewhere) await tx.delete(userRoles).where(and(eq(userRoles.user_id, mem.user_id), eq(userRoles.role, "member")));
   await dropLeaderRoleIfNoChapters(tx, mem.user_id);
-  await tx
-    .update(profiles)
-    .set(targetIsAdmin ? { industry_id: null } : { is_former_member: true })
-    .where(eq(profiles.id, mem.user_id));
-  await notifyAdmins(tx, "An industry seat opened", "A member removal released a seat. Review the waiting list.", "/admin/seats");
+  if (targetIsAdmin) await syncProfileIndustry(tx, mem.user_id);
+  else await tx.update(profiles).set({ is_former_member: true }).where(eq(profiles.id, mem.user_id));
+  if (seatOpened) await notifyAdmins(tx, "An industry seat opened", "A member removal released a seat. Review the waiting list.", "/admin/seats");
   await audit(tx, uid, "member_removed", "membership", mem.id, {
     chapter_id: mem.chapter_id,
     member_id: mem.user_id,
@@ -810,6 +906,21 @@ export async function adminSetRole(
       if (a._user === uid) fail("You cannot remove your own administrator rights. Ask another administrator.");
       const [target] = await tx.select({ email: users.email }).from(users).where(eq(users.id, a._user));
       if (isPermanentAdminEmail(target?.email)) fail("This is the main EPN account. Its administrator rights are permanent.");
+      // Same lock as assertMayJoin, so they cannot join a chapter as an administrator meanwhile.
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, a._user)).for("update");
+      const joined = await tx
+        .select({ chapter_id: chapterMemberships.chapter_id, proxy_for: chapterMemberships.proxy_for })
+        .from(chapterMemberships)
+        .where(and(eq(chapterMemberships.user_id, a._user), ne(chapterMemberships.status, "ended")));
+      if (joined.length > 1) fail("They belong to several chapters, which only administrators can. Remove them from all but one chapter first.");
+      if (joined[0] && !joined[0].proxy_for) {
+        const [seat] = await tx
+          .select({ id: industrySeats.id })
+          .from(industrySeats)
+          .where(and(eq(industrySeats.member_id, a._user), eq(industrySeats.chapter_id, joined[0].chapter_id)))
+          .limit(1);
+        if (!seat) fail("They use the Admin seat, which only administrators can. Give them an industry seat or remove them from their chapter first.");
+      }
     }
     if (a._role === "chapter_leader") {
       await tx.delete(chapterLeaders).where(and(eq(chapterLeaders.user_id, a._user), eq(chapterLeaders.chapter_id, chapter!)));
@@ -1153,7 +1264,7 @@ export async function adminUpdateReport(
         .limit(1);
       if (!m) fail("The selected member has no active membership");
       if (a._action === "suspend") {
-        await tx.update(chapterMemberships).set({ status: "paused" }).where(eq(chapterMemberships.id, m!.id));
+        await tx.update(chapterMemberships).set({ status: "paused" }).where(and(eq(chapterMemberships.user_id, member!), ne(chapterMemberships.status, "ended")));
       } else {
         if (await isAdmin(tx, member!)) fail("Remove the EPN Administrator role before removing this member");
         await adminRemoveMember(tx, uid, { _membership: m!.id, _reason: `Removed after report ${report.id}` });

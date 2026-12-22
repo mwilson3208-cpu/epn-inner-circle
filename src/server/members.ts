@@ -1,10 +1,11 @@
 // Adding members by hand or from a CSV import, checking import emails, and deleting former members.
-import { and, eq, inArray, sql } from "drizzle-orm";
-import type { DB } from "./db";
-import { auditLog, chapterMemberships, passwordResets, profiles, userRoles, users } from "./db/schema";
-import { createAccount, isValidEmail, normalizeEmail } from "./accounts";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import type { DB, Tx } from "./db";
+import { auditLog, chapterMemberships, chapters, passwordResets, profiles, userRoles, users } from "./db/schema";
+import { createAccount, findUserByEmail, isValidEmail, normalizeEmail } from "./accounts";
 import { adminAddProxyMember, adminAssignOpenMember, resolveMemberIndustry, normalizeName } from "./actions";
 import { isAdmin, isChapterLeader, ledChapterIds } from "./permissions";
+import { ADMIN_SEAT } from "@/lib/member-industries";
 import { hashToken, newToken } from "./auth/tokens";
 import { appUrl, mailConfigured, sendMail } from "./mail";
 
@@ -18,6 +19,37 @@ export interface AddMemberInput {
   phone?: string | undefined;
   /** When set, the new person is a proxy for this member and takes no industry seat. */
   proxyFor?: string | undefined;
+}
+
+/**
+ * The existing account for this email, if it can be added to a chapter. People already in a chapter
+ * are refused with where they are, so the administrator knows to move them instead. Administrators
+ * can be in several chapters, so they are only refused for a chapter they are already in.
+ */
+async function existingAccountToAdd(tx: Tx, email: string, chapterId: string): Promise<string | null> {
+  const account = await findUserByEmail(tx, email);
+  if (!account) return null;
+  const accountIsAdmin = await isAdmin(tx, account.id);
+  const [current] = await tx
+    .select({ chapter: chapters.name })
+    .from(chapterMemberships)
+    .innerJoin(chapters, eq(chapters.id, chapterMemberships.chapter_id))
+    .where(
+      and(
+        eq(chapterMemberships.user_id, account.id),
+        ne(chapterMemberships.status, "ended"),
+        accountIsAdmin ? eq(chapterMemberships.chapter_id, chapterId) : undefined,
+      ),
+    )
+    .limit(1);
+  if (current) {
+    const already = `${account.full_name || email} is already a member of ${current.chapter}.`;
+    if (accountIsAdmin) throw new Error(already);
+    throw new Error(
+      `${already} A person can belong to one chapter at a time. To change it, use Move member on their card.`,
+    );
+  }
+  return account.id;
 }
 
 export async function createMemberAccountCore(db: DB, uid: string, data: AddMemberInput) {
@@ -36,7 +68,25 @@ export async function createMemberAccountCore(db: DB, uid: string, data: AddMemb
   if (!admin && !(await isChapterLeader(db, uid, data.chapterId))) throw new Error("You do not manage this chapter.");
 
   // One transaction: if any step fails, no account, industry, or seat change is kept.
-  const userId = await db.transaction(async (tx) => {
+  const { userId, existing } = await db.transaction(async (tx) => {
+    // Someone who already has an account (an administrator adding themselves, for example) is added
+    // with that account. Leaders still get "already exists", so they cannot probe the directory.
+    const existingId = admin ? await existingAccountToAdd(tx, email, data.chapterId) : null;
+    if (existingId) {
+      if (proxyFor) {
+        await adminAddProxyMember(tx, uid, { _user: existingId, _chapter: data.chapterId, _proxy_for: proxyFor });
+      } else {
+        const industry =
+          data.industryId === ADMIN_SEAT
+            ? ADMIN_SEAT
+            : await resolveMemberIndustry(tx, uid, { _chapter: data.chapterId, _industry: data.industryId || null, _name: newIndustryName });
+        await adminAssignOpenMember(tx, uid, { _user: existingId, _chapter: data.chapterId, _industry: industry });
+      }
+      return { userId: existingId, existing: true };
+    }
+    if (!proxyFor && data.industryId === ADMIN_SEAT) {
+      throw new Error("Only administrators can use the Admin seat. Add them as an administrator on the Roles page first, or choose an industry seat.");
+    }
     if (proxyFor) {
       const id = await createAccount(tx, { email, fullName, password: null, mustResetPassword: true });
       if (data.businessName !== undefined || data.phone !== undefined) {
@@ -49,7 +99,7 @@ export async function createMemberAccountCore(db: DB, uid: string, data: AddMemb
           .where(eq(profiles.id, id));
       }
       await adminAddProxyMember(tx, uid, { _user: id, _chapter: data.chapterId, _proxy_for: proxyFor });
-      return id;
+      return { userId: id, existing: false };
     }
     const industryId = await resolveMemberIndustry(tx, uid, {
       _chapter: data.chapterId,
@@ -67,11 +117,12 @@ export async function createMemberAccountCore(db: DB, uid: string, data: AddMemb
         .where(eq(profiles.id, id));
     }
     await adminAssignOpenMember(tx, uid, { _user: id, _chapter: data.chapterId, _industry: industryId });
-    return id;
+    return { userId: id, existing: false };
   });
+  if (existing) return { userId, emailSent: false, existing };
 
   const emailSent = await sendWelcomeEmail(db, userId, email, fullName, "You have been added to the EPN Inner Circle.");
-  return { userId, emailSent };
+  return { userId, emailSent, existing };
 }
 
 /** Email a 7-day link to choose a password. Returns whether the email was sent. */

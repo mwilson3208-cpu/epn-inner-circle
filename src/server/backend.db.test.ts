@@ -363,6 +363,112 @@ describe("roles and removal", () => {
     expect(await roles(other!.id)).toContain("epn_admin");
   });
 
+  it("adds someone who already has an account, but only for admins and only into one chapter", async () => {
+    const open = await db.select().from(s.industrySeats).where(and(eq(s.industrySeats.chapter_id, chapterB), eq(s.industrySeats.status, "open"))).limit(2);
+    const add = (uid: string, email: string, chapterId: string, seat: number) =>
+      createMemberAccountCore(db, uid, { email, fullName: "Someone", chapterId, industryId: open[seat]!.industry_id });
+    const [leader] = await db.select().from(s.users).where(eq(s.users.email, "leader-a@example.com"));
+    const [me] = await db.select().from(s.users).where(eq(s.users.id, admin));
+    const [openA] = await db.select().from(s.industrySeats).where(and(eq(s.industrySeats.chapter_id, chapterA), eq(s.industrySeats.status, "open"))).limit(1);
+    await expect(
+      createMemberAccountCore(db, leader!.id, { email: me!.email, fullName: "Someone", chapterId: chapterA, industryId: openA!.industry_id }),
+    ).rejects.toThrow("already exists");
+    expect(await add(admin, me!.email.toUpperCase(), chapterB, 0)).toMatchObject({ userId: admin, existing: true, emailSent: false });
+    expect(await seatOf(chapterB, open[0]!.industry_id)).toMatchObject({ status: "occupied", member_id: admin });
+    await expect(add(admin, me!.email, chapterB, 1)).rejects.toThrow("already a member of McAllen");
+    const [m] = await db.select().from(s.chapterMemberships).where(and(eq(s.chapterMemberships.user_id, admin), eq(s.chapterMemberships.status, "active")));
+    await db.transaction((tx) => act.adminRemoveMember(tx, admin, { _membership: m!.id, _reason: "Done" }));
+  });
+
+  it("lets admins belong to several chapters, but keeps members to one", async () => {
+    const open = async (chapter: string) =>
+      (await db.select().from(s.industrySeats).where(and(eq(s.industrySeats.chapter_id, chapter), eq(s.industrySeats.status, "open"))).limit(3)).map((r) => r.industry_id);
+    const [a1, a2] = await open(chapterA);
+    const [b1, b2, b3] = await open(chapterB);
+    const join = (user: string, chapter: string, industry: string) =>
+      db.transaction((tx) => act.adminAssignOpenMember(tx, admin, { _user: user, _chapter: chapter, _industry: industry }));
+    const industryOf = async (id: string) => (await db.select().from(s.profiles).where(eq(s.profiles.id, id)))[0]!.industry_id;
+    const inChat = async (user: string, chapter: string) => {
+      const [row] = await db
+        .select({ left_at: s.conversationParticipants.left_at })
+        .from(s.conversationParticipants)
+        .innerJoin(s.conversations, eq(s.conversations.id, s.conversationParticipants.conversation_id))
+        .where(and(eq(s.conversations.chapter_id, chapter), eq(s.conversationParticipants.user_id, user)));
+      return !!row && row.left_at === null;
+    };
+
+    await inviteAdminCore(db, admin, { fullName: "Multi Admin", email: "multi@example.com" });
+    const multi = (await db.select().from(s.users).where(eq(s.users.email, "multi@example.com")))[0]!.id;
+    const inA = await join(multi, chapterA, a1!);
+    const { userId, existing } = await createMemberAccountCore(db, admin, { email: "multi@example.com", fullName: "x", chapterId: chapterB, industryId: b1! });
+    expect([userId, existing]).toEqual([multi, true]);
+    expect((await seatOf(chapterA, a1!)).member_id).toBe(multi);
+    expect((await seatOf(chapterB, b1!)).member_id).toBe(multi);
+    expect(await industryOf(multi)).toBe(a1);
+
+    // One seat per chapter, no moving into a chapter they are already in, and no losing admin while in two
+    await expect(join(multi, chapterB, b2!)).rejects.toThrow("already holds an industry seat");
+    await expect(db.transaction((tx) => act.adminMoveMember(tx, admin, { _membership: inA, _to_chapter: chapterB, _to_industry: b2! }))).rejects.toThrow("already belong");
+    const dropAdmin = () => db.transaction((tx) => act.adminSetRole(tx, admin, { _user: multi, _role: "epn_admin", _assign: false }));
+    await expect(dropAdmin()).rejects.toThrow("several chapters");
+
+    // Leaving one chapter keeps the other
+    await db.transaction((tx) => act.adminRemoveMember(tx, admin, { _membership: inA, _reason: "Done" }));
+    expect((await seatOf(chapterA, a1!)).status).toBe("open");
+    expect((await seatOf(chapterB, b1!)).member_id).toBe(multi);
+    expect([await inChat(multi, chapterA), await inChat(multi, chapterB)]).toEqual([false, true]);
+    expect(await industryOf(multi)).toBe(b1);
+
+    // Once they are a regular member, one chapter only, whichever way they are added
+    await dropAdmin();
+    await expect(join(multi, chapterA, a2!)).rejects.toThrow("already holds an industry seat");
+    const { userId: member } = await createMemberAccountCore(db, admin, { email: "single@example.com", fullName: "Single", chapterId: chapterB, industryId: b3! });
+    const { userId: proxy } = await createMemberAccountCore(db, admin, { email: "stand-in@example.com", fullName: "Stand-in", chapterId: chapterB, industryId: "", proxyFor: member });
+    await expect(join(proxy, chapterA, a2!)).rejects.toThrow("already belongs to McAllen");
+    expect((await seatOf(chapterA, a2!)).status).toBe("open");
+  });
+
+  it("lets any number of admins use the Admin seat in any chapter, and nobody else", async () => {
+    const make = async (email: string) => {
+      await inviteAdminCore(db, admin, { fullName: email, email });
+      return (await db.select().from(s.users).where(eq(s.users.email, email)))[0]!.id;
+    };
+    const one = await make("seat-one@example.com");
+    const two = await make("seat-two@example.com");
+    const join = (by: string, user: string, chapter: string, industry: string) =>
+      db.transaction((tx) => act.adminAssignOpenMember(tx, by, { _user: user, _chapter: chapter, _industry: industry }));
+    const seatsOf = (user: string) => db.select().from(s.industrySeats).where(eq(s.industrySeats.member_id, user));
+    const dropAdmin = (user: string) => db.transaction((tx) => act.adminSetRole(tx, admin, { _user: user, _role: "epn_admin", _assign: false }));
+
+    // Two admins in the same chapter, one of them in both chapters, and no industry seat used
+    const oneA = await join(admin, one, chapterA, "admin");
+    await createMemberAccountCore(db, admin, { email: "seat-one@example.com", fullName: "x", chapterId: chapterB, industryId: "admin" });
+    const twoA = await join(admin, two, chapterA, "admin");
+    expect([await seatsOf(one), await seatsOf(two)]).toEqual([[], []]);
+    await expect(join(admin, one, chapterA, "admin")).rejects.toThrow("already belong");
+
+    // Switching to an industry seat and back frees that seat
+    const [open] = await db.select().from(s.industrySeats).where(and(eq(s.industrySeats.chapter_id, chapterA), eq(s.industrySeats.status, "open"))).limit(1);
+    const change = (m: string, industry: string) => db.transaction((tx) => act.adminChangeMemberIndustry(tx, admin, { _membership: m, _industry: industry }));
+    await change(twoA, open!.industry_id);
+    expect((await seatOf(chapterA, open!.industry_id)).member_id).toBe(two);
+    await change(twoA, "admin");
+    expect((await seatOf(chapterA, open!.industry_id)).status).toBe("open");
+
+    // Admin rights cannot be removed while they rely on the Admin seat
+    await expect(dropAdmin(two)).rejects.toThrow("Admin seat");
+    await db.transaction((tx) => act.adminMoveMember(tx, admin, { _membership: twoA, _to_chapter: chapterB, _to_industry: "admin" }));
+    await change(oneA, open!.industry_id);
+
+    // Not for members, new people, or leaders to hand out
+    const [regular] = await db.select().from(s.chapterMemberships).where(and(eq(s.chapterMemberships.chapter_id, chapterA), eq(s.chapterMemberships.status, "active"), sql`${s.chapterMemberships.user_id} not in (select user_id from user_roles where role = 'epn_admin')`)).limit(1);
+    await expect(change(regular!.id, "admin")).rejects.toThrow("Only administrators");
+    await expect(createMemberAccountCore(db, admin, { email: "nobody@example.com", fullName: "N", chapterId: chapterA, industryId: "admin" })).rejects.toThrow("Only administrators");
+    const [leader] = await db.select().from(s.users).where(eq(s.users.email, "leader-a@example.com"));
+    const three = await make("seat-three@example.com");
+    await expect(join(leader!.id, three, chapterA, "admin")).rejects.toThrow("Administrator access required");
+  });
+
   it("lets a member keep goals and weekly check-ins that only they can change", async () => {
     const acc = await import("./accountability");
     const { userId: m1 } = await createMemberAccountCore(db, admin, { email: "goal1@example.com", fullName: "G1", chapterId: chapterA, industryId: "", newIndustryName: "Goal Industry One" });

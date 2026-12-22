@@ -26,19 +26,20 @@ async function assertReader(db: DB, uid: string) {
   if (!(await isApprovedMember(db, uid))) fail("Chapter comments are for approved members.");
 }
 
-async function activeChapterId(db: DB, uid: string): Promise<string | null> {
-  const [row] = await db
+/** Chapters they are an active member of, longest-held first. Administrators can have several. */
+async function activeChapterIds(db: DB, uid: string): Promise<string[]> {
+  const rows = await db
     .select({ id: chapterMemberships.chapter_id })
     .from(chapterMemberships)
     .where(and(eq(chapterMemberships.user_id, uid), eq(chapterMemberships.status, "active")))
-    .limit(1);
-  return row?.id ?? null;
+    .orderBy(asc(chapterMemberships.started_at), asc(chapterMemberships.id));
+  return rows.map((r) => r.id);
 }
 
 /** Paused members can read but not comment. Leaders and admins may not hold a seat themselves. */
 async function canComment(db: DB, uid: string): Promise<boolean> {
   return (
-    !!(await activeChapterId(db, uid)) || (await isAdmin(db, uid)) || (await isAnyLeader(db, uid))
+    (await activeChapterIds(db, uid)).length > 0 || (await isAdmin(db, uid)) || (await isAnyLeader(db, uid))
   );
 }
 
@@ -55,18 +56,18 @@ export async function getChapterComments(
   data: { chapterId?: string | undefined; limit?: number | undefined },
 ) {
   await assertReader(db, uid);
-  const home = await activeChapterId(db, uid);
+  const homeIds = await activeChapterIds(db, uid);
   const list = await db
     .select({ id: chapters.id, name: chapters.name, timezone: chapters.timezone })
     .from(chapters)
     .orderBy(asc(chapters.name));
   // A missing or unknown chapter falls back to the member's own, then the first one.
   const chapter =
-    list.find((c) => c.id === data.chapterId) ?? list.find((c) => c.id === home) ?? list[0] ?? null;
+    list.find((c) => c.id === data.chapterId) ?? list.find((c) => c.id === homeIds[0]) ?? list[0] ?? null;
   if (!chapter)
     return {
       chapters: list,
-      homeChapterId: home,
+      homeChapterIds: homeIds,
       chapter,
       isOwn: false,
       canComment: false,
@@ -113,18 +114,19 @@ export async function getChapterComments(
 
   return {
     chapters: list,
-    homeChapterId: home,
+    homeChapterIds: homeIds,
     chapter,
     isOwn: own,
     canComment: await canComment(db, uid),
     comments: page.map(({ author_id, author_name, ...c }) => {
       const mine = author_id === uid;
-      const from = homes.find((h) => h.user_id === author_id);
+      const theirs = homes.filter((h) => h.user_id === author_id);
+      const visiting = theirs.length > 0 && !theirs.some((h) => h.chapter_id === chapter.id);
       return {
         ...c,
         author_name: author_name || "Member",
         // Named only when the author belongs to a different chapter.
-        visiting_from: from && from.chapter_id !== chapter.id ? from.name : null,
+        visiting_from: visiting ? theirs[0]!.name : null,
         mine,
         can_edit: mine && own,
         can_delete: (mine && own) || manages,

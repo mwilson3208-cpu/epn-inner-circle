@@ -97,9 +97,12 @@ function ChaptersAdmin() {
             <ChapterMembers
               chapter={chapter}
               members={rosters.members.filter((m) => m.chapter_id === chapter.id)}
+              chapters={chapters}
+              allMembers={rosters.members}
               openSeats={rosters.openSeats.filter((seat) => seat.chapter_id === chapter.id)}
               profiles={profiles}
               seatHolders={rosters.seatHolders}
+              adminIds={rosters.adminIds}
               myId={me?.userId}
               isAdmin={isAdmin}
               onChanged={async () => { await Promise.all([qc.invalidateQueries({ queryKey: ["admin"] }), qc.invalidateQueries({ queryKey: ["me"] })]); }}

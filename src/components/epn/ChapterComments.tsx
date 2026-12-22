@@ -92,7 +92,7 @@ export function ChapterComments() {
             {data.chapters.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
-                {c.id === data.homeChapterId ? " (your chapter)" : ""}
+                {data.homeChapterIds.includes(c.id) ? " (your chapter)" : ""}
               </option>
             ))}
           </select>
