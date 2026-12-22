@@ -1,4 +1,3 @@
-import { zodValidator } from "@tanstack/zod-adapter";
 import { z } from "zod";
 
 export const adminSearchSchema = z.object({
@@ -8,4 +7,5 @@ export const adminSearchSchema = z.object({
   event: z.string().optional(),
 });
 
-export const validateAdminSearch = zodValidator(adminSearchSchema);
+// zod 4 schemas are Standard Schema validators, which TanStack Router accepts directly.
+export const validateAdminSearch = adminSearchSchema;

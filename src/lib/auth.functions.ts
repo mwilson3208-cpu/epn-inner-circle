@@ -12,7 +12,7 @@ export const getSessionUser = createServerFn({ method: "GET" })
 
 export const signUp = createServerFn({ method: "POST" })
   .middleware([withUser])
-  .inputValidator(z.object({ email: z.string(), password: z.string(), fullName: z.string() }))
+  .validator(z.object({ email: z.string(), password: z.string(), fullName: z.string() }))
   .handler(async ({ data, context }) => {
     const { createAccount, isValidEmail, normalizeEmail, DuplicateEmailError } = await import("@/server/accounts");
     const { passwordProblem } = await import("@/server/auth/password");
@@ -42,7 +42,7 @@ export const signUp = createServerFn({ method: "POST" })
 
 export const signIn = createServerFn({ method: "POST" })
   .middleware([withUser])
-  .inputValidator(z.object({ email: z.string(), password: z.string() }))
+  .validator(z.object({ email: z.string(), password: z.string() }))
   .handler(async ({ data, context }) => {
     const { findUserByEmail, normalizeEmail } = await import("@/server/accounts");
     const { verifyPassword } = await import("@/server/auth/password");
@@ -77,7 +77,7 @@ export const signOut = createServerFn({ method: "POST" })
 
 export const requestPasswordReset = createServerFn({ method: "POST" })
   .middleware([withUser])
-  .inputValidator(z.object({ email: z.string() }))
+  .validator(z.object({ email: z.string() }))
   .handler(async ({ data, context }) => {
     const { findUserByEmail, normalizeEmail } = await import("@/server/accounts");
     const { newToken, hashToken } = await import("@/server/auth/tokens");
@@ -115,7 +115,7 @@ export const requestPasswordReset = createServerFn({ method: "POST" })
 
 export const resetPassword = createServerFn({ method: "POST" })
   .middleware([withUser])
-  .inputValidator(z.object({ token: z.string().min(10), password: z.string() }))
+  .validator(z.object({ token: z.string().min(10), password: z.string() }))
   .handler(async ({ data, context }) => {
     const { and, eq, gt, isNull } = await import("drizzle-orm");
     const { hashToken } = await import("@/server/auth/tokens");
@@ -143,7 +143,7 @@ export const resetPassword = createServerFn({ method: "POST" })
 
 export const changePassword = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(z.object({ currentPassword: z.string(), newPassword: z.string() }))
+  .validator(z.object({ currentPassword: z.string(), newPassword: z.string() }))
   .handler(async ({ data, context }) => {
     const { eq } = await import("drizzle-orm");
     const { hashPassword, passwordProblem, verifyPassword } = await import("@/server/auth/password");

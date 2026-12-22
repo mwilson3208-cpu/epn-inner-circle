@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requireUser } from "@/lib/middleware";
 import { ADMIN_SEAT } from "@/lib/member-industries";
 
-const id = z.string().uuid();
+const id = z.guid();
 const optId = id.nullish();
 // An industry seat, or the reusable Admin seat.
 const seat = z.union([id, z.literal(ADMIN_SEAT)]);
@@ -93,8 +93,8 @@ export type ActionName = keyof typeof actionSchemas;
 
 export const runAction = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator((input: { name: ActionName; args: Record<string, unknown> }) =>
-    z.object({ name: z.string().max(64), args: z.record(z.unknown()).default({}) }).parse(input),
+  .validator((input: { name: ActionName; args: Record<string, unknown> }) =>
+    z.object({ name: z.string().max(64), args: z.record(z.string(), z.unknown()).default({}) }).parse(input),
   )
   .handler(async ({ data, context }) => {
     const schema = actionSchemas[data.name as ActionName];

@@ -39,9 +39,9 @@ const body = z.string().max(5000);
 
 export const getChapterComments = createServerFn({ method: "GET" })
   .middleware([requireUser])
-  .inputValidator(
+  .validator(
     z.object({
-      chapterId: z.string().uuid().optional(),
+      chapterId: z.guid().optional(),
       limit: z.number().int().min(1).max(1000).optional(),
     }),
   )
@@ -55,7 +55,7 @@ export const getChapterComments = createServerFn({ method: "GET" })
 
 export const addChapterComment = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(z.object({ chapterId: z.string().uuid(), body }))
+  .validator(z.object({ chapterId: z.guid(), body }))
   .handler(async ({ data, context }) => {
     const { addChapterComment: add } = await import("@/server/chapter-comments");
     return { id: await friendly(() => add(context.db, context.user.id, data)) };
@@ -63,7 +63,7 @@ export const addChapterComment = createServerFn({ method: "POST" })
 
 export const editChapterComment = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(z.object({ id: z.string().uuid(), body }))
+  .validator(z.object({ id: z.guid(), body }))
   .handler(async ({ data, context }) => {
     const { editChapterComment: edit } = await import("@/server/chapter-comments");
     await friendly(() => edit(context.db, context.user.id, data));
@@ -72,7 +72,7 @@ export const editChapterComment = createServerFn({ method: "POST" })
 
 export const deleteChapterComment = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(z.object({ id: z.string().uuid() }))
+  .validator(z.object({ id: z.guid() }))
   .handler(async ({ data, context }) => {
     const { deleteChapterComment: remove } = await import("@/server/chapter-comments");
     await friendly(() => remove(context.db, context.user.id, data));

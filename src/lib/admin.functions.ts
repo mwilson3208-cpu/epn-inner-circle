@@ -5,7 +5,7 @@ import type { AddMemberInput } from "@/server/members";
 
 export const createMemberAccount = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator((input: AddMemberInput) =>
+  .validator((input: AddMemberInput) =>
     z
       .object({
         email: z.string().max(320),
@@ -15,7 +15,7 @@ export const createMemberAccount = createServerFn({ method: "POST" })
         newIndustryName: z.string().max(255).optional(),
         businessName: z.string().max(255).optional(),
         phone: z.string().max(64).optional(),
-        proxyFor: z.string().uuid().optional(),
+        proxyFor: z.guid().optional(),
       })
       .parse(input),
   )
@@ -27,11 +27,11 @@ export const createMemberAccount = createServerFn({ method: "POST" })
 // Expose only matches for the proposed import, never the account directory.
 export const checkMemberImportEmails = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator((input: { emails: string[]; chapterIds: string[] }) =>
+  .validator((input: { emails: string[]; chapterIds: string[] }) =>
     z
       .object({
         emails: z.array(z.string().max(320)).max(500),
-        chapterIds: z.array(z.string().uuid()).min(1).max(500),
+        chapterIds: z.array(z.guid()).min(1).max(500),
       })
       .parse(input),
   )
@@ -42,7 +42,7 @@ export const checkMemberImportEmails = createServerFn({ method: "POST" })
 
 export const deleteFormerMemberAccount = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator((input: { userId: string }) => z.object({ userId: z.string().uuid() }).parse(input))
+  .validator((input: { userId: string }) => z.object({ userId: z.guid() }).parse(input))
   .handler(async ({ data, context }) => {
     const { deleteFormerMember } = await import("@/server/actions");
     await context.db.transaction((tx) => deleteFormerMember(tx, context.user.id, { _user: data.userId }));
@@ -51,7 +51,7 @@ export const deleteFormerMemberAccount = createServerFn({ method: "POST" })
 
 export const inviteAdmin = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator((input: { fullName: string; email: string }) =>
+  .validator((input: { fullName: string; email: string }) =>
     z.object({ fullName: z.string().max(255), email: z.string().max(320) }).parse(input),
   )
   .handler(async ({ data, context }) => {
