@@ -5,6 +5,7 @@ import { auditLog, chapterMemberships, chapters, passwordResets, profiles, userR
 import { createAccount, findUserByEmail, isValidEmail, normalizeEmail } from "./accounts";
 import { adminAddProxyMember, adminAssignOpenMember, resolveMemberIndustry, normalizeName } from "./actions";
 import { isAdmin, isChapterLeader, ledChapterIds } from "./permissions";
+import { ADMIN_SEAT } from "@/lib/member-industries";
 import { hashToken, newToken } from "./auth/tokens";
 import { appUrl, mailConfigured, sendMail } from "./mail";
 
@@ -75,10 +76,16 @@ export async function createMemberAccountCore(db: DB, uid: string, data: AddMemb
       if (proxyFor) {
         await adminAddProxyMember(tx, uid, { _user: existingId, _chapter: data.chapterId, _proxy_for: proxyFor });
       } else {
-        const industry = await resolveMemberIndustry(tx, uid, { _chapter: data.chapterId, _industry: data.industryId || null, _name: newIndustryName });
+        const industry =
+          data.industryId === ADMIN_SEAT
+            ? ADMIN_SEAT
+            : await resolveMemberIndustry(tx, uid, { _chapter: data.chapterId, _industry: data.industryId || null, _name: newIndustryName });
         await adminAssignOpenMember(tx, uid, { _user: existingId, _chapter: data.chapterId, _industry: industry });
       }
       return { userId: existingId, existing: true };
+    }
+    if (!proxyFor && data.industryId === ADMIN_SEAT) {
+      throw new Error("Only administrators can use the Admin seat. Add them as an administrator on the Roles page first, or choose an industry seat.");
     }
     if (proxyFor) {
       const id = await createAccount(tx, { email, fullName, password: null, mustResetPassword: true });

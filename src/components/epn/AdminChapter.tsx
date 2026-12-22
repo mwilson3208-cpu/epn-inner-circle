@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { rpc } from "@/lib/actions.functions";
 import type { ChapterOpenSeat, ChapterRosterMember } from "@/lib/data.functions";
 import type { Chapter } from "@/lib/admin";
+import { ADMIN_SEAT, ADMIN_SEAT_LABEL } from "@/lib/member-industries";
 import { selectClass, StatusBadge } from "@/components/epn/Admin";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,7 +29,8 @@ export function AdminChapter({
 }) {
   const [panel, setPanel] = useState<{ kind: "add" | "move" | "remove"; id?: string } | null>(null);
   const [chapterId, setChapterId] = useState("");
-  const [industryId, setIndustryId] = useState("");
+  // The Admin seat never runs out, so it is the default for administrators.
+  const [industryId, setIndustryId] = useState<string>(ADMIN_SEAT);
   const [busy, setBusy] = useState(false);
 
   const nameOf = (id: string | undefined) =>
@@ -45,7 +47,7 @@ export function AdminChapter({
   function toggle(kind: "add" | "move" | "remove", id?: string) {
     setPanel(isOpen(kind, id) ? null : { kind, ...(id ? { id } : {}) });
     setChapterId("");
-    setIndustryId("");
+    setIndustryId(ADMIN_SEAT);
   }
 
   async function finish(error: { message: string } | null, message: string) {
@@ -75,6 +77,18 @@ export function AdminChapter({
           _industry: industryId,
         });
     await finish(error, `${name} is now a member of ${nameOf(chapterId)}.`);
+  }
+
+  async function switchToAdminSeat(item: ChapterRosterMember) {
+    setBusy(true);
+    const { error } = await rpc("admin_change_member_industry", {
+      _membership: item.membership_id,
+      _industry: ADMIN_SEAT,
+    });
+    await finish(
+      error,
+      `${name} now uses the Admin seat in ${nameOf(item.chapter_id)}. ${item.industry_name} is open again.`,
+    );
   }
 
   async function remove(event: FormEvent<HTMLFormElement>) {
@@ -117,6 +131,16 @@ export function AdminChapter({
               )}
             </p>
             <div className="flex flex-wrap gap-2">
+              {item.industry_name && !item.admin_seat && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void switchToAdminSeat(item)}
+                >
+                  Use Admin seat
+                </Button>
+              )}
               {choices.length > 0 && (
                 <Button
                   size="sm"
@@ -164,7 +188,7 @@ export function AdminChapter({
               value={chapterId}
               onChange={(event) => {
                 setChapterId(event.target.value);
-                setIndustryId("");
+                setIndustryId(ADMIN_SEAT);
               }}
               required
             >
@@ -183,16 +207,10 @@ export function AdminChapter({
               className={selectClass}
               value={industryId}
               onChange={(event) => setIndustryId(event.target.value)}
-              disabled={!chapterId || seats.length === 0}
+              disabled={!chapterId}
               required
             >
-              <option value="">
-                {!chapterId
-                  ? "Choose a chapter first"
-                  : seats.length === 0
-                    ? "No open seats"
-                    : "Choose an open seat"}
-              </option>
+              <option value={ADMIN_SEAT}>{ADMIN_SEAT_LABEL}</option>
               {seats.map((seat) => (
                 <option key={seat.industry_id} value={seat.industry_id}>
                   {seat.industry_name}
@@ -204,7 +222,7 @@ export function AdminChapter({
             <p className="text-xs text-muted-foreground">
               {membership
                 ? `This gives up their seat in ${nameOf(membership.chapter_id)}. To keep it, use Add another chapter instead.`
-                : "They take this industry seat like any other member. Administrators can belong to several chapters."}
+                : "The Admin seat can be used by any number of administrators, in any number of chapters, and leaves every industry seat open for members."}
             </p>
             <Button type="submit" disabled={busy || !chapterId || !industryId}>
               {busy ? "Saving" : membership ? "Move to this chapter" : "Assign to this chapter"}

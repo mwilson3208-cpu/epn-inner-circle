@@ -3,9 +3,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireUser } from "@/lib/middleware";
+import { ADMIN_SEAT } from "@/lib/member-industries";
 
 const id = z.string().uuid();
 const optId = id.nullish();
+// An industry seat, or the reusable Admin seat.
+const seat = z.union([id, z.literal(ADMIN_SEAT)]);
 const text = z.string().max(20_000);
 const optText = text.nullish();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -13,11 +16,11 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const actionSchemas = {
   add_application_note: z.object({ _application: id, _body: text }),
   add_follow_up_note: z.object({ _chapter: id, _member: id, _date: date, _outcome: optText, _note: text }),
-  admin_assign_open_member: z.object({ _user: id, _chapter: id, _industry: id }),
-  admin_change_member_industry: z.object({ _membership: id, _industry: id }),
-  admin_set_member_proxy: z.object({ _membership: id, _proxy_for: id.nullable(), _industry: id.nullable() }),
+  admin_assign_open_member: z.object({ _user: id, _chapter: id, _industry: seat }),
+  admin_change_member_industry: z.object({ _membership: id, _industry: seat }),
+  admin_set_member_proxy: z.object({ _membership: id, _proxy_for: id.nullable(), _industry: seat.nullable() }),
   admin_engagement: z.object({ _chapter: id }),
-  admin_move_member: z.object({ _membership: id, _to_chapter: id, _to_industry: id }),
+  admin_move_member: z.object({ _membership: id, _to_chapter: id, _to_industry: seat }),
   admin_record_payment: z.object({
     _membership: id,
     _amount_cents: z.number().int(),

@@ -428,6 +428,47 @@ describe("roles and removal", () => {
     expect((await seatOf(chapterA, a2!)).status).toBe("open");
   });
 
+  it("lets any number of admins use the Admin seat in any chapter, and nobody else", async () => {
+    const make = async (email: string) => {
+      await inviteAdminCore(db, admin, { fullName: email, email });
+      return (await db.select().from(s.users).where(eq(s.users.email, email)))[0]!.id;
+    };
+    const one = await make("seat-one@example.com");
+    const two = await make("seat-two@example.com");
+    const join = (by: string, user: string, chapter: string, industry: string) =>
+      db.transaction((tx) => act.adminAssignOpenMember(tx, by, { _user: user, _chapter: chapter, _industry: industry }));
+    const seatsOf = (user: string) => db.select().from(s.industrySeats).where(eq(s.industrySeats.member_id, user));
+    const dropAdmin = (user: string) => db.transaction((tx) => act.adminSetRole(tx, admin, { _user: user, _role: "epn_admin", _assign: false }));
+
+    // Two admins in the same chapter, one of them in both chapters, and no industry seat used
+    const oneA = await join(admin, one, chapterA, "admin");
+    await createMemberAccountCore(db, admin, { email: "seat-one@example.com", fullName: "x", chapterId: chapterB, industryId: "admin" });
+    const twoA = await join(admin, two, chapterA, "admin");
+    expect([await seatsOf(one), await seatsOf(two)]).toEqual([[], []]);
+    await expect(join(admin, one, chapterA, "admin")).rejects.toThrow("already belong");
+
+    // Switching to an industry seat and back frees that seat
+    const [open] = await db.select().from(s.industrySeats).where(and(eq(s.industrySeats.chapter_id, chapterA), eq(s.industrySeats.status, "open"))).limit(1);
+    const change = (m: string, industry: string) => db.transaction((tx) => act.adminChangeMemberIndustry(tx, admin, { _membership: m, _industry: industry }));
+    await change(twoA, open!.industry_id);
+    expect((await seatOf(chapterA, open!.industry_id)).member_id).toBe(two);
+    await change(twoA, "admin");
+    expect((await seatOf(chapterA, open!.industry_id)).status).toBe("open");
+
+    // Admin rights cannot be removed while they rely on the Admin seat
+    await expect(dropAdmin(two)).rejects.toThrow("Admin seat");
+    await db.transaction((tx) => act.adminMoveMember(tx, admin, { _membership: twoA, _to_chapter: chapterB, _to_industry: "admin" }));
+    await change(oneA, open!.industry_id);
+
+    // Not for members, new people, or leaders to hand out
+    const [regular] = await db.select().from(s.chapterMemberships).where(and(eq(s.chapterMemberships.chapter_id, chapterA), eq(s.chapterMemberships.status, "active"), sql`${s.chapterMemberships.user_id} not in (select user_id from user_roles where role = 'epn_admin')`)).limit(1);
+    await expect(change(regular!.id, "admin")).rejects.toThrow("Only administrators");
+    await expect(createMemberAccountCore(db, admin, { email: "nobody@example.com", fullName: "N", chapterId: chapterA, industryId: "admin" })).rejects.toThrow("Only administrators");
+    const [leader] = await db.select().from(s.users).where(eq(s.users.email, "leader-a@example.com"));
+    const three = await make("seat-three@example.com");
+    await expect(join(leader!.id, three, chapterA, "admin")).rejects.toThrow("Administrator access required");
+  });
+
   it("lets a member keep goals and weekly check-ins that only they can change", async () => {
     const acc = await import("./accountability");
     const { userId: m1 } = await createMemberAccountCore(db, admin, { email: "goal1@example.com", fullName: "G1", chapterId: chapterA, industryId: "", newIndustryName: "Goal Industry One" });
