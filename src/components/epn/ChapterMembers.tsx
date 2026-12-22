@@ -17,6 +17,8 @@ type Mode = "existing" | "new";
 export function ChapterMembers({
   chapter,
   members,
+  chapters,
+  allMembers,
   openSeats,
   profiles,
   seatHolders,
@@ -26,6 +28,9 @@ export function ChapterMembers({
 }: {
   chapter: Chapter;
   members: ChapterRosterMember[];
+  chapters: Chapter[];
+  /** Members of every chapter this person manages, to spot people who are in another one. */
+  allMembers: ChapterRosterMember[];
   openSeats: ChapterOpenSeat[];
   profiles: Profile[];
   seatHolders: string[];
@@ -41,8 +46,21 @@ export function ChapterMembers({
   // People who can be added from existing accounts: not already in this chapter, holding no seat
   // anywhere (one seat per member), and not yourself unless you are an administrator.
   const candidates = profiles.filter(
-    (p) => (isAdmin || p.id !== myId) && !members.some((m) => m.user_id === p.id) && !seatHolders.includes(p.id),
+    (p) => (isAdmin || p.id !== myId) && !allMembers.some((m) => m.user_id === p.id) && !seatHolders.includes(p.id),
   );
+  // Administrators can also pick someone seated in another chapter; that moves them here.
+  const movable = isAdmin
+    ? profiles.flatMap((p) => {
+        const m = allMembers.find((row) => row.user_id === p.id && row.chapter_id !== chapter.id);
+        return m && seatHolders.includes(p.id) ? [{ profile: p, membership: m }] : [];
+      })
+    : [];
+  const noOne = candidates.length + movable.length === 0;
+  const [pickedId, setPickedId] = useState("");
+  const moving = movable.find((item) => item.profile.id === pickedId);
+  const chapterName = (id: string) => chapters.find((c) => c.id === id)?.name ?? "another chapter";
+  const personLabel = (p: Profile) =>
+    `${p.full_name || p.email}${p.full_name && p.email ? ` (${p.email})` : ""}${p.id === myId ? " (you)" : ""}`;
   const noSeats = openSeats.length === 0;
 
   async function addExisting(event: FormEvent<HTMLFormElement>) {
@@ -52,13 +70,16 @@ export function ChapterMembers({
     const industry = String(form.get("industry") ?? "");
     if (!user || !industry) return;
     setBusy(true);
-    const { error } = await rpc("admin_assign_open_member", { _user: user, _chapter: chapter.id, _industry: industry });
+    const { error } = moving
+      ? await rpc("admin_move_member", { _membership: moving.membership.membership_id, _to_chapter: chapter.id, _to_industry: industry })
+      : await rpc("admin_assign_open_member", { _user: user, _chapter: chapter.id, _industry: industry });
     setBusy(false);
     if (error) {
       toast.error(error.message);
       return;
     }
-    toast.success(`Added to ${chapter.name}.`);
+    toast.success(moving ? `Moved to ${chapter.name}.` : `Added to ${chapter.name}.`);
+    setPickedId("");
     setAdding(false);
     await onChanged();
   }
@@ -77,7 +98,9 @@ export function ChapterMembers({
         },
       });
       toast.success(
-        result.emailSent
+        result.existing
+          ? `Added to ${chapter.name} using their existing account.`
+          : result.emailSent
           ? `Added to ${chapter.name}. We emailed them a link to set their password.`
           : `Added to ${chapter.name}. No email was sent; they can use "Forgot your password?" to sign in.`,
       );
@@ -151,24 +174,36 @@ export function ChapterMembers({
             <form onSubmit={addExisting} className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor={`add-user-${chapter.id}`}>Person</Label>
-                <select id={`add-user-${chapter.id}`} name="user" className={selectClass} required>
-                  <option value="">{candidates.length ? "Choose a person" : "No one available to add"}</option>
+                <select id={`add-user-${chapter.id}`} name="user" className={selectClass} value={pickedId} onChange={(event) => setPickedId(event.target.value)} required>
+                  <option value="">{!noOne ? "Choose a person" : "No one available to add"}</option>
                   {candidates.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.full_name || p.email}
-                      {p.full_name && p.email ? ` (${p.email})` : ""}
-                      {p.id === myId ? " (you)" : ""}
+                      {personLabel(p)}
                     </option>
                   ))}
+                  {movable.length > 0 && (
+                    <optgroup label="In another chapter">
+                      {movable.map(({ profile, membership }) => (
+                        <option key={profile.id} value={profile.id}>
+                          {personLabel(profile)} · {chapterName(membership.chapter_id)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
-                {!candidates.length && (
+                {moving && (
+                  <p className="text-xs text-muted-foreground">
+                    This moves them out of {chapterName(moving.membership.chapter_id)}, which frees their seat there and ends any Chapter Leader role they hold there. A person can belong to one chapter at a time.
+                  </p>
+                )}
+                {noOne && (
                   <p className="text-xs text-muted-foreground">Everyone with an account already has a seat. Use "Someone new" to add a new person.</p>
                 )}
               </div>
               {seatSelect(`add-seat-${chapter.id}`)}
               <div className="md:col-span-2">
-                <Button type="submit" disabled={busy || noSeats || !candidates.length}>
-                  {busy ? "Adding" : `Add to ${chapter.name}`}
+                <Button type="submit" disabled={busy || noSeats || noOne}>
+                  {busy ? "Saving" : moving ? `Move to ${chapter.name}` : `Add to ${chapter.name}`}
                 </Button>
               </div>
             </form>
