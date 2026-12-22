@@ -21,6 +21,7 @@ export function ChapterMembers({
   profiles,
   seatHolders,
   myId,
+  isAdmin,
   onChanged,
 }: {
   chapter: Chapter;
@@ -29,6 +30,7 @@ export function ChapterMembers({
   profiles: Profile[];
   seatHolders: string[];
   myId: string | undefined;
+  isAdmin: boolean;
   onChanged: () => Promise<void>;
 }) {
   const [adding, setAdding] = useState(false);
@@ -37,9 +39,9 @@ export function ChapterMembers({
   const [removingId, setRemovingId] = useState<string | null>(null);
 
   // People who can be added from existing accounts: not already in this chapter, holding no seat
-  // anywhere (one seat per member), and not yourself (you cannot assign a seat to yourself).
+  // anywhere (one seat per member), and not yourself unless you are an administrator.
   const candidates = profiles.filter(
-    (p) => p.id !== myId && !members.some((m) => m.user_id === p.id) && !seatHolders.includes(p.id),
+    (p) => (isAdmin || p.id !== myId) && !members.some((m) => m.user_id === p.id) && !seatHolders.includes(p.id),
   );
   const noSeats = openSeats.length === 0;
 
@@ -155,6 +157,7 @@ export function ChapterMembers({
                     <option key={p.id} value={p.id}>
                       {p.full_name || p.email}
                       {p.full_name && p.email ? ` (${p.email})` : ""}
+                      {p.id === myId ? " (you)" : ""}
                     </option>
                   ))}
                 </select>
@@ -205,7 +208,7 @@ export function ChapterMembers({
                   {m.industry_name && <span className="text-muted-foreground"> · {m.industry_name}</span>}
                   {m.status !== "active" && <span className="ml-2"><StatusBadge value={m.status} /></span>}
                 </span>
-                {m.user_id !== myId && (
+                {(isAdmin || m.user_id !== myId) && (
                   <Button size="sm" variant="outline" onClick={() => setRemovingId(removingId === m.membership_id ? null : m.membership_id)}>
                     {removingId === m.membership_id ? "Cancel" : "Remove"}
                   </Button>

@@ -221,7 +221,7 @@ describe("roles and removal", () => {
     ).rejects.toThrow("The last EPN Administrator cannot be removed");
   });
 
-  it("does not let anyone assign a seat to themselves", async () => {
+  it("does not let a chapter leader assign a seat to themselves", async () => {
     const [leader] = await db.select().from(s.users).where(eq(s.users.email, "leader-a@example.com"));
     await expect(
       db.transaction((tx) => act.adminAssignMember(tx, leader!.id, { _user: leader!.id, _chapter: chapterA, _industry: banking })),
@@ -279,6 +279,35 @@ describe("roles and removal", () => {
     await db.transaction((tx) => act.adminSetRole(tx, admin, { _user: second!.id, _role: "epn_admin", _assign: false }));
     expect(await (await import("./permissions")).isAdmin(db, second!.id)).toBe(false);
     await expect(inviteAdminCore(db, second!.id, { fullName: "X", email: "x9@example.com" })).rejects.toThrow("Administrator access");
+  });
+
+  it("lets an admin join, move between, and leave chapters without losing admin rights", async () => {
+    const openIn = async (chapter: string) =>
+      (await db.select().from(s.industrySeats).where(and(eq(s.industrySeats.chapter_id, chapter), eq(s.industrySeats.status, "open"))).limit(1))[0]!;
+    const roles = async (id: string) => (await db.select().from(s.userRoles).where(eq(s.userRoles.user_id, id))).map((r) => r.role);
+
+    // Themselves
+    const seatA = await openIn(chapterA);
+    const first = await db.transaction((tx) => act.adminAssignOpenMember(tx, admin, { _user: admin, _chapter: chapterA, _industry: seatA.industry_id }));
+    expect(await seatOf(chapterA, seatA.industry_id)).toMatchObject({ status: "occupied", member_id: admin });
+    const seatB = await openIn(chapterB);
+    const moved = await db.transaction((tx) => act.adminMoveMember(tx, admin, { _membership: first, _to_chapter: chapterB, _to_industry: seatB.industry_id }));
+    expect((await seatOf(chapterA, seatA.industry_id)).status).toBe("open");
+    expect(await seatOf(chapterB, seatB.industry_id)).toMatchObject({ status: "occupied", member_id: admin });
+    await db.transaction((tx) => act.adminRemoveMember(tx, admin, { _membership: moved, _reason: "Stepping back" }));
+    expect((await seatOf(chapterB, seatB.industry_id)).status).toBe("open");
+    expect(await roles(admin)).toContain("epn_admin");
+    const [p] = await db.select().from(s.profiles).where(eq(s.profiles.id, admin));
+    expect(p!.is_former_member).toBe(false);
+
+    // Another admin; a chapter leader cannot take them out
+    await inviteAdminCore(db, admin, { fullName: "Joining Admin", email: "joining-admin@example.com" });
+    const [other] = await db.select().from(s.users).where(eq(s.users.email, "joining-admin@example.com"));
+    const m = await db.transaction((tx) => act.adminAssignOpenMember(tx, admin, { _user: other!.id, _chapter: chapterA, _industry: seatA.industry_id }));
+    const [leader] = await db.select().from(s.users).where(eq(s.users.email, "leader-a@example.com"));
+    await expect(db.transaction((tx) => act.adminRemoveMember(tx, leader!.id, { _membership: m, _reason: "x" }))).rejects.toThrow("Only an EPN Administrator");
+    await db.transaction((tx) => act.adminRemoveMember(tx, admin, { _membership: m, _reason: "Done" }));
+    expect(await roles(other!.id)).toContain("epn_admin");
   });
 
   it("lets a member keep goals and weekly check-ins that only they can change", async () => {

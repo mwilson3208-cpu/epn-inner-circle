@@ -5,8 +5,9 @@ import { toast } from "sonner";
 import { rpc } from "@/lib/actions.functions";
 import { getRolesPage } from "@/lib/data.functions";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
-import { adminChaptersQuery, adminProfilesQuery, formatDate, formatLabel, profileName, throwIfError } from "@/lib/admin";
+import { adminChaptersQuery, adminProfilesQuery, chapterRostersQuery, formatDate, formatLabel, profileName, throwIfError } from "@/lib/admin";
 import { AdminError, AdminLoading, AdminScreen, selectClass, StatusBadge } from "@/components/epn/Admin";
+import { AdminChapter } from "@/components/epn/AdminChapter";
 import { Card, EmptyState } from "@/components/epn/Section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,7 +21,7 @@ const rolesQuery = queryOptions({
 
 export const Route = createFileRoute("/_authenticated/_member/admin_/roles")({
   beforeLoad: async ({ context }) => { const me = await context.queryClient.ensureQueryData(meQuery); if (!me || !isLeaderOrAdmin(me.roles)) throw new Error("Chapter Leader or EPN Administrator access required."); },
-  loader: async ({ context }) => { await Promise.all([context.queryClient.ensureQueryData(adminChaptersQuery), context.queryClient.ensureQueryData(adminProfilesQuery), context.queryClient.ensureQueryData(rolesQuery)]); },
+  loader: async ({ context }) => { await Promise.all([context.queryClient.ensureQueryData(adminChaptersQuery), context.queryClient.ensureQueryData(adminProfilesQuery), context.queryClient.ensureQueryData(rolesQuery), context.queryClient.ensureQueryData(chapterRostersQuery)]); },
   pendingComponent: AdminLoading, errorComponent: AdminError,
   head: () => ({ meta: [
     { title: "Roles and audit log | EPN Admin" }, { name: "description", content: "Manage Chapter Leader and EPN Administrator roles and review administrative actions." },
@@ -36,6 +37,7 @@ function RolesAdmin() {
   const { data: chapters } = useSuspenseQuery(adminChaptersQuery);
   const { data: profiles } = useSuspenseQuery(adminProfilesQuery);
   const { data } = useSuspenseQuery(rolesQuery);
+  const { data: rosters } = useSuspenseQuery(chapterRostersQuery);
   const [busy, setBusy] = useState(false);
   const isAdmin = me?.roles.includes("epn_admin") ?? false;
   const admins = data.roles.filter((role) => role.role === "epn_admin");
@@ -75,7 +77,7 @@ function RolesAdmin() {
 
       {isAdmin && <Card title="Add a new administrator"><p className="mb-4 text-sm text-muted-foreground">For someone who is not in the app yet. We create their account and email them a link to set their password. For an existing member, use Assign a role above.</p><form onSubmit={invite} className="grid gap-4 md:grid-cols-2"><div className="space-y-2"><Label htmlFor="admin-name">Full name</Label><Input id="admin-name" name="full_name" required /></div><div className="space-y-2"><Label htmlFor="admin-email">Email</Label><Input id="admin-email" name="email" type="email" required /></div><div className="md:col-span-2"><Button type="submit" disabled={busy}>Add administrator</Button></div></form></Card>}
 
-      <Card title="EPN Administrators"><p className="mb-4 text-sm text-muted-foreground">Administrators can see and manage every chapter. The main EPN account is permanent, and you cannot remove your own administrator rights.</p>{admins.length === 0 ? <EmptyState message="No administrator roles found" hint="Contact the project owner before making further role changes." /> : <div className="space-y-3">{admins.map((role) => <div key={role.id} className="flex flex-col gap-3 rounded-lg border border-border p-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-semibold">{profileName(profiles, role.user_id)}</p><p className="text-sm text-muted-foreground">{profiles.find((profile) => profile.id === role.user_id)?.email}</p></div>{data.permanentAdminIds.includes(role.user_id) ? <StatusBadge value="Permanent" /> : role.user_id === me?.userId ? <span className="text-sm text-muted-foreground">You</span> : isAdmin && <Button variant="outline" size="sm" disabled={busy || admins.length <= 1} onClick={() => setRole(role.user_id, "epn_admin", false)}>Remove administrator</Button>}</div>)}</div>}</Card>
+      <Card title="EPN Administrators"><p className="mb-4 text-sm text-muted-foreground">Administrators can see and manage every chapter. The main EPN account is permanent, and you cannot remove your own administrator rights. Use Assign to a chapter to make yourself or another administrator a member of a chapter.</p>{admins.length === 0 ? <EmptyState message="No administrator roles found" hint="Contact the project owner before making further role changes." /> : <div className="space-y-3">{admins.map((role) => <div key={role.id} className="space-y-3 rounded-lg border border-border p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-semibold">{profileName(profiles, role.user_id)}</p><p className="text-sm text-muted-foreground">{profiles.find((profile) => profile.id === role.user_id)?.email}</p></div>{data.permanentAdminIds.includes(role.user_id) ? <StatusBadge value="Permanent" /> : role.user_id === me?.userId ? <span className="text-sm text-muted-foreground">You</span> : isAdmin && <Button variant="outline" size="sm" disabled={busy || admins.length <= 1} onClick={() => setRole(role.user_id, "epn_admin", false)}>Remove administrator</Button>}</div>{isAdmin && <AdminChapter userId={role.user_id} name={profileName(profiles, role.user_id)} chapters={chapters} membership={rosters.members.find((member) => member.user_id === role.user_id)} openSeats={rosters.openSeats} onChanged={async () => { await Promise.all([qc.invalidateQueries({ queryKey: ["admin"] }), qc.invalidateQueries({ queryKey: ["me"] })]); }} />}</div>)}</div>}</Card>
 
       <Card title="Chapter Leaders"><div className="space-y-3">{data.leaders.length === 0 ? <EmptyState message="No Chapter Leaders assigned" hint={isAdmin ? "Assign a Chapter Leader above." : "An EPN Administrator can assign leaders."} /> : data.leaders.map((leader) => <div key={leader.id} className="flex flex-col gap-3 rounded-lg border border-border p-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-semibold">{profileName(profiles, leader.user_id)}</p><p className="text-sm text-muted-foreground">{chapters.find((chapter) => chapter.id === leader.chapter_id)?.name}</p></div>{isAdmin && <Button variant="outline" size="sm" disabled={busy} onClick={() => setRole(leader.user_id, "chapter_leader", false, leader.chapter_id)}>Remove Chapter Leader</Button>}</div>)}</div></Card>
 

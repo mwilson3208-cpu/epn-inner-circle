@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { Database } from "@/lib/db-types";
-import { getAdminChapters, getAdminIndustries, getAdminProfiles } from "@/lib/data.functions";
+import { getAdminChapters, getAdminIndustries, getAdminProfiles, getChapterRosters } from "@/lib/data.functions";
 
 export type Chapter = Database["public"]["Tables"]["chapters"]["Row"];
 export type Profile = Database["public"]["Tables"]["profiles"]["Row"];
@@ -26,6 +26,11 @@ export const adminProfilesQuery = queryOptions({
 export const adminIndustriesQuery = queryOptions({
   queryKey: ["admin", "industries"],
   queryFn: () => getAdminIndustries(),
+});
+
+export const chapterRostersQuery = queryOptions({
+  queryKey: ["admin", "chapter-rosters"],
+  queryFn: () => getChapterRosters(),
 });
 
 export function formatLabel(value: string | null | undefined) {
