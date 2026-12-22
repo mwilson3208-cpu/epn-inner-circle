@@ -22,6 +22,7 @@ export function ChapterMembers({
   openSeats,
   profiles,
   seatHolders,
+  adminIds,
   myId,
   isAdmin,
   onChanged,
@@ -34,6 +35,8 @@ export function ChapterMembers({
   openSeats: ChapterOpenSeat[];
   profiles: Profile[];
   seatHolders: string[];
+  /** Administrators, who may belong to several chapters. Empty unless the viewer is one. */
+  adminIds: string[];
   myId: string | undefined;
   isAdmin: boolean;
   onChanged: () => Promise<void>;
@@ -43,16 +46,19 @@ export function ChapterMembers({
   const [busy, setBusy] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
 
-  // People who can be added from existing accounts: not already in this chapter, holding no seat
-  // anywhere (one seat per member), and not yourself unless you are an administrator.
+  // People who can be added from existing accounts: not already in this chapter, and in no other
+  // chapter unless they are an administrator. Leaders cannot add themselves.
   const candidates = profiles.filter(
-    (p) => (isAdmin || p.id !== myId) && !allMembers.some((m) => m.user_id === p.id) && !seatHolders.includes(p.id),
+    (p) =>
+      (isAdmin || p.id !== myId) &&
+      !members.some((m) => m.user_id === p.id) &&
+      (adminIds.includes(p.id) || (!allMembers.some((m) => m.user_id === p.id) && !seatHolders.includes(p.id))),
   );
-  // Administrators can also pick someone seated in another chapter; that moves them here.
+  // Administrators can also pick a regular member seated in another chapter; that moves them here.
   const movable = isAdmin
     ? profiles.flatMap((p) => {
         const m = allMembers.find((row) => row.user_id === p.id && row.chapter_id !== chapter.id);
-        return m && seatHolders.includes(p.id) ? [{ profile: p, membership: m }] : [];
+        return m && seatHolders.includes(p.id) && !adminIds.includes(p.id) ? [{ profile: p, membership: m }] : [];
       })
     : [];
   const noOne = candidates.length + movable.length === 0;
@@ -182,7 +188,7 @@ export function ChapterMembers({
                     </option>
                   ))}
                   {movable.length > 0 && (
-                    <optgroup label="In another chapter">
+                    <optgroup label="In another chapter (will move)">
                       {movable.map(({ profile, membership }) => (
                         <option key={profile.id} value={profile.id}>
                           {personLabel(profile)} · {chapterName(membership.chapter_id)}

@@ -36,6 +36,13 @@
       "when": 1797969278593,
       "tag": "0004_chapter_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1797970591351,
+      "tag": "0005_admins_in_several_chapters",
+      "breakpoints": true
     }
   ]
 }

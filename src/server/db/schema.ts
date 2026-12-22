@@ -207,13 +207,14 @@ export const chapterMemberships = mysqlTable(
     proxy_for: uuid("proxy_for").references(() => users.id, { onDelete: "set null" }),
     is_demo: demo(),
     // MySQL has no partial unique index: this column is the user id while the membership
-    // is not ended, NULL otherwise, so "one non-ended membership per user" is enforced.
+    // is not ended, NULL otherwise, so "one non-ended membership per user and chapter" is enforced.
+    // Only administrators may be in several chapters; activateMembership() checks that.
     open_user_key: varchar("open_user_key", { length: 36 }).generatedAlwaysAs(
       sql`(case when \`status\` <> 'ended' then \`user_id\` else null end)`,
       { mode: "stored" },
     ),
   },
-  (t) => [unique("one_active_membership").on(t.open_user_key), index("memberships_chapter").on(t.chapter_id)],
+  (t) => [unique("one_active_membership_per_chapter").on(t.open_user_key, t.chapter_id), index("memberships_chapter").on(t.chapter_id)],
 );
 
 export const chapterLeaders = mysqlTable(
@@ -306,7 +307,7 @@ export const industrySeats = mysqlTable(
   },
   (t) => [
     unique("industry_seats_chapter_industry").on(t.chapter_id, t.industry_id),
-    unique("one_occupied_seat_per_member").on(t.member_id),
+    unique("one_occupied_seat_per_member_chapter").on(t.member_id, t.chapter_id),
   ],
 );
 

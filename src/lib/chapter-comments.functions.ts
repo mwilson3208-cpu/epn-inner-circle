@@ -26,7 +26,7 @@ export interface ChapterComment {
 }
 export interface ChapterCommentsPage {
   chapters: { id: string; name: string; timezone: string }[];
-  homeChapterId: string | null;
+  homeChapterIds: string[];
   chapter: { id: string; name: string; timezone: string } | null;
   /** The viewer belongs to or leads this chapter, so they can edit and delete their comments here. */
   isOwn: boolean;
