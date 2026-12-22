@@ -8,6 +8,7 @@ import { getChapterLeaders, getChapterMembershipSummary } from "@/lib/data.funct
 import { ChapterMembers } from "@/components/epn/ChapterMembers";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
 import { adminChaptersQuery, adminProfilesQuery, chapterRostersQuery, formatLabel, formatMoney, throwIfError, type Chapter } from "@/lib/admin";
+import { safeTimeZone, TIME_ZONE_OPTIONS } from "@/lib/timezones";
 import { AdminError, AdminLoading, AdminScreen, selectClass, StatusBadge } from "@/components/epn/Admin";
 import { Card, EmptyState } from "@/components/epn/Section";
 import { Button } from "@/components/ui/button";
@@ -116,13 +117,16 @@ function ChaptersAdmin() {
 }
 
 function ChapterForm({ chapter, busy, onSave }: { chapter: Chapter | null; busy: boolean; onSave: (event: FormEvent<HTMLFormElement>, chapter: Chapter | null) => void }) {
+  const savedZone = safeTimeZone(chapter?.timezone);
+  // Keep a valid time zone that was saved earlier but is not in the list.
+  const zones = TIME_ZONE_OPTIONS.some((zone) => zone.value === savedZone) ? TIME_ZONE_OPTIONS : [...TIME_ZONE_OPTIONS, { value: savedZone, label: savedZone }];
   return <form onSubmit={(event) => onSave(event, chapter)} className="mt-5 grid gap-4 md:grid-cols-2">
     <div className="space-y-2"><Label htmlFor={`${chapter?.id ?? "new"}-name`}>Chapter name</Label><Input id={`${chapter?.id ?? "new"}-name`} name="name" defaultValue={chapter?.name} required /></div>
     <div className="space-y-2"><Label htmlFor={`${chapter?.id ?? "new"}-area`}>Area served</Label><Input id={`${chapter?.id ?? "new"}-area`} name="area" defaultValue={chapter?.area_served ?? ""} /></div>
     <div className="space-y-2"><Label htmlFor={`${chapter?.id ?? "new"}-status`}>Status</Label><select id={`${chapter?.id ?? "new"}-status`} name="status" className={selectClass} defaultValue={chapter?.status ?? "forming"}>{["forming", "open", "full", "paused"].map((status) => <option key={status} value={status}>{formatLabel(status)}</option>)}</select></div>
     <div className="space-y-2"><Label htmlFor={`${chapter?.id ?? "new"}-schedule`}>Meeting schedule</Label><Input id={`${chapter?.id ?? "new"}-schedule`} name="schedule" defaultValue={chapter?.meeting_schedule ?? ""} placeholder="Second and fourth Wednesday, 7:30 AM" /></div>
     <div className="space-y-2 md:col-span-2"><Label htmlFor={`${chapter?.id ?? "new"}-location`}>Default meeting location</Label><Input id={`${chapter?.id ?? "new"}-location`} name="location" defaultValue={chapter?.default_location ?? ""} /></div>
-    <div className="space-y-2"><Label htmlFor={`${chapter?.id ?? "new"}-timezone`}>Time zone</Label><Input id={`${chapter?.id ?? "new"}-timezone`} name="timezone" defaultValue={chapter?.timezone ?? "America/Chicago"} required /></div>
+    <div className="space-y-2"><Label htmlFor={`${chapter?.id ?? "new"}-timezone`}>Time zone</Label><select id={`${chapter?.id ?? "new"}-timezone`} name="timezone" className={selectClass} defaultValue={savedZone} required>{zones.map((zone) => <option key={zone.value} value={zone.value}>{zone.label}</option>)}</select></div>
     <div className="space-y-2"><Label htmlFor={`${chapter?.id ?? "new"}-capacity`}>Seat capacity</Label><Input id={`${chapter?.id ?? "new"}-capacity`} name="capacity" type="number" min="1" defaultValue={chapter?.seat_capacity ?? 30} required /></div>
     <div className="space-y-2"><Label htmlFor={`${chapter?.id ?? "new"}-price`}>Membership price (USD)</Label><Input id={`${chapter?.id ?? "new"}-price`} name="price" type="number" min="0" step="0.01" defaultValue={chapter?.membership_price_cents == null ? "" : (chapter.membership_price_cents / 100).toFixed(2)} /></div>
     <div className="space-y-2"><Label htmlFor={`${chapter?.id ?? "new"}-billing`}>Billing period</Label><select id={`${chapter?.id ?? "new"}-billing`} name="billing_period" className={selectClass} defaultValue={chapter?.billing_period ?? "monthly"}><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option></select></div>

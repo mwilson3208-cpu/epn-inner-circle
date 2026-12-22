@@ -72,6 +72,21 @@ describe("setup", () => {
     const chats = await db.select().from(s.conversations).where(eq(s.conversations.chapter_id, chapterB));
     expect(chats).toHaveLength(1);
   });
+  it("rejects a time zone it does not recognize and keeps the saved one", async () => {
+    const save = (_timezone: string) =>
+      db.transaction((tx) =>
+        act.saveChapter(tx, admin, {
+          _id: chapterB, _name: "McAllen", _area: null, _status: "open", _schedule: null, _location: null,
+          _timezone, _capacity: 30, _price_cents: null, _billing_period: null,
+        }),
+      );
+    await expect(save("Central")).rejects.toThrow("Choose a time zone from the list");
+    const zone = async () => (await db.select().from(s.chapters).where(eq(s.chapters.id, chapterB)))[0]!.timezone;
+    expect(await zone()).toBe("America/Chicago");
+    await save("America/Denver");
+    expect(await zone()).toBe("America/Denver");
+    await save("America/Chicago");
+  });
   it("makes the founder email an administrator and other sign-ups applicants", async () => {
     const roles = await db.select().from(s.userRoles).where(eq(s.userRoles.user_id, admin));
     expect(roles.map((r) => r.role).sort()).toEqual(["epn_admin", "member"]);

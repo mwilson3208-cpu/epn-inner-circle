@@ -57,6 +57,7 @@ import {
 import { assertAdmin, assertChapterManager, countAdmins, isAdmin } from "./permissions";
 import { isPermanentAdminEmail } from "./accounts";
 import { ADMIN_SEAT } from "@/lib/member-industries";
+import { DEFAULT_TIME_ZONE, isValidTimeZone } from "@/lib/timezones";
 
 type Q = DB | Tx;
 
@@ -842,13 +843,15 @@ export async function saveChapter(
   if (blank(a._name) || !(a._capacity >= 1) || (a._price_cents != null && a._price_cents < 0)) {
     fail("Enter a name, a positive capacity, and a valid price");
   }
+  const timezone = a._timezone.trim() || DEFAULT_TIME_ZONE;
+  if (!isValidTimeZone(timezone)) fail("Choose a time zone from the list");
   const values = {
     name: a._name.trim(),
     area_served: a._area,
     status: a._status,
     meeting_schedule: a._schedule,
     default_location: a._location,
-    timezone: a._timezone || "America/Chicago",
+    timezone,
     seat_capacity: a._capacity,
     membership_price_cents: a._price_cents,
     billing_period: a._billing_period,
