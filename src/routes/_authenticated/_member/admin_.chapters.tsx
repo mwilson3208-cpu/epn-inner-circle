@@ -97,6 +97,8 @@ function ChaptersAdmin() {
             <ChapterMembers
               chapter={chapter}
               members={rosters.members.filter((m) => m.chapter_id === chapter.id)}
+              chapters={chapters}
+              allMembers={rosters.members}
               openSeats={rosters.openSeats.filter((seat) => seat.chapter_id === chapter.id)}
               profiles={profiles}
               seatHolders={rosters.seatHolders}

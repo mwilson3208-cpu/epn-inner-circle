@@ -73,7 +73,7 @@ function MembersAdmin() {
       setAddIndustry("");
       setAddProxy(false);
       setAddProxyFor("");
-      toast.success(created.emailSent ? "Member added. We emailed them a link to set their password." : `Member added. ${NO_EMAIL_MESSAGE} The member can use password reset to set a password.`);
+      toast.success(created.existing ? "Added to the chapter using their existing account." : created.emailSent ? "Member added. We emailed them a link to set their password." : `Member added. ${NO_EMAIL_MESSAGE} The member can use password reset to set a password.`);
       await qc.invalidateQueries({ queryKey: ["admin"] });
     } catch (error) { toast.error(error instanceof Error ? error.message : "Member could not be added."); } finally { setBusy(null); }
   }

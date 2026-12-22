@@ -363,6 +363,23 @@ describe("roles and removal", () => {
     expect(await roles(other!.id)).toContain("epn_admin");
   });
 
+  it("adds someone who already has an account, but only for admins and only into one chapter", async () => {
+    const open = await db.select().from(s.industrySeats).where(and(eq(s.industrySeats.chapter_id, chapterB), eq(s.industrySeats.status, "open"))).limit(2);
+    const add = (uid: string, email: string, chapterId: string, seat: number) =>
+      createMemberAccountCore(db, uid, { email, fullName: "Someone", chapterId, industryId: open[seat]!.industry_id });
+    const [leader] = await db.select().from(s.users).where(eq(s.users.email, "leader-a@example.com"));
+    const [me] = await db.select().from(s.users).where(eq(s.users.id, admin));
+    const [openA] = await db.select().from(s.industrySeats).where(and(eq(s.industrySeats.chapter_id, chapterA), eq(s.industrySeats.status, "open"))).limit(1);
+    await expect(
+      createMemberAccountCore(db, leader!.id, { email: me!.email, fullName: "Someone", chapterId: chapterA, industryId: openA!.industry_id }),
+    ).rejects.toThrow("already exists");
+    expect(await add(admin, me!.email.toUpperCase(), chapterB, 0)).toMatchObject({ userId: admin, existing: true, emailSent: false });
+    expect(await seatOf(chapterB, open[0]!.industry_id)).toMatchObject({ status: "occupied", member_id: admin });
+    await expect(add(admin, me!.email, chapterB, 1)).rejects.toThrow("already a member of McAllen");
+    const [m] = await db.select().from(s.chapterMemberships).where(and(eq(s.chapterMemberships.user_id, admin), eq(s.chapterMemberships.status, "active")));
+    await db.transaction((tx) => act.adminRemoveMember(tx, admin, { _membership: m!.id, _reason: "Done" }));
+  });
+
   it("lets a member keep goals and weekly check-ins that only they can change", async () => {
     const acc = await import("./accountability");
     const { userId: m1 } = await createMemberAccountCore(db, admin, { email: "goal1@example.com", fullName: "G1", chapterId: chapterA, industryId: "", newIndustryName: "Goal Industry One" });
