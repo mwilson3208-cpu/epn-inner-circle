@@ -365,7 +365,9 @@ export type ChapterRosterMember = {
   status: "active" | "paused";
   full_name: string | null;
   email: string | null;
+  /** The seat they hold in this chapter; "Admin" for an administrator using the Admin seat. */
   industry_name: string | null;
+  admin_seat: boolean;
 };
 export type ChapterOpenSeat = { chapter_id: string; industry_id: string; industry_name: string };
 
@@ -386,6 +388,7 @@ export const getChapterRosters = createServerFn({ method: "GET" })
         full_name: s.profiles.full_name,
         email: s.profiles.email,
         industry_name: s.industries.name,
+        proxy_for: s.chapterMemberships.proxy_for,
       })
       .from(s.chapterMemberships)
       .leftJoin(s.profiles, eq(s.profiles.id, s.chapterMemberships.user_id))
@@ -406,11 +409,13 @@ export const getChapterRosters = createServerFn({ method: "GET" })
       .select({ member_id: s.industrySeats.member_id })
       .from(s.industrySeats)
       .where(eq(s.industrySeats.status, "occupied"));
-    // Administrators can join several chapters. Only administrators are told who they are.
-    const adminIds =
-      scope === null
-        ? (await db.select({ user_id: s.userRoles.user_id }).from(s.userRoles).where(eq(s.userRoles.role, "epn_admin"))).map((r) => r.user_id)
-        : [];
+    const allAdmins = (await db.select({ user_id: s.userRoles.user_id }).from(s.userRoles).where(eq(s.userRoles.role, "epn_admin"))).map((r) => r.user_id);
+    // Administrators can join several chapters. Only administrators get the full list of them.
+    const adminIds = scope === null ? allAdmins : [];
+    const members: ChapterRosterMember[] = memberRows.map(({ proxy_for, ...m }) => {
+      const admin_seat = !m.industry_name && !proxy_for && allAdmins.includes(m.user_id);
+      return { ...m, status: m.status as ChapterRosterMember["status"], admin_seat, industry_name: admin_seat ? "Admin" : m.industry_name };
+    });
     let seatHolders = holders.map((h) => h.member_id).filter((id): id is string => !!id);
     if (scope !== null) {
       // Leaders only learn about people they can already see: themselves and members of chapters they lead.
@@ -420,7 +425,7 @@ export const getChapterRosters = createServerFn({ method: "GET" })
         .where(inArray(s.chapterMemberships.chapter_id, scope))).map((r) => r.user_id)]);
       seatHolders = seatHolders.filter((id) => visible.has(id));
     }
-    return { members: memberRows as ChapterRosterMember[], openSeats: seatRows as ChapterOpenSeat[], seatHolders, adminIds };
+    return { members, openSeats: seatRows as ChapterOpenSeat[], seatHolders, adminIds };
   });
 
 export const getChapterMembershipSummary = createServerFn({ method: "GET" })
@@ -511,7 +516,7 @@ export const getMembersPage = createServerFn({ method: "GET" })
   .middleware([requireUser])
   .inputValidator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
   .handler(async ({ data, context }) => {
-    const { desc, inArray, s, toWire } = await helpers();
+    const { and, desc, eq, inArray, s, toWire } = await helpers();
     const { db, user } = context;
     const scope = await managedScope(db, user.id, data.chapter);
     const visible = await managedScope(db, user.id);
@@ -527,7 +532,16 @@ export const getMembersPage = createServerFn({ method: "GET" })
           db.select().from(s.industrySeats).where(visible === null ? undefined : inArray(s.industrySeats.chapter_id, visible)),
           db.select().from(s.chapterLeaders).where(visible === null ? undefined : inArray(s.chapterLeaders.chapter_id, visible)),
         ]);
-    return toWire({ memberships, seats, leaders }) as unknown as {
+    // Which of the people listed are administrators, who can use the Admin seat.
+    const listed = [...new Set(memberships.map((m) => m.user_id))];
+    const adminIds = listed.length
+      ? (await db
+          .select({ user_id: s.userRoles.user_id })
+          .from(s.userRoles)
+          .where(and(eq(s.userRoles.role, "epn_admin"), inArray(s.userRoles.user_id, listed)))).map((r) => r.user_id)
+      : [];
+    return toWire({ memberships, seats, leaders, adminIds }) as unknown as {
+      adminIds: string[];
       memberships: Row<"chapter_memberships">[];
       seats: Row<"industry_seats">[];
       leaders: Row<"chapter_leaders">[];

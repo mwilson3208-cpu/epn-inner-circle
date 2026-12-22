@@ -7,6 +7,7 @@ import { rpc } from "@/lib/actions.functions";
 import { createMemberAccount } from "@/lib/admin.functions";
 import type { ChapterOpenSeat, ChapterRosterMember } from "@/lib/data.functions";
 import type { Chapter, Profile } from "@/lib/admin";
+import { ADMIN_SEAT, ADMIN_SEAT_LABEL } from "@/lib/member-industries";
 import { selectClass, StatusBadge } from "@/components/epn/Admin";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -63,6 +64,7 @@ export function ChapterMembers({
     : [];
   const noOne = candidates.length + movable.length === 0;
   const [pickedId, setPickedId] = useState("");
+  const pickedAdmin = adminIds.includes(pickedId);
   const moving = movable.find((item) => item.profile.id === pickedId);
   const chapterName = (id: string) => chapters.find((c) => c.id === id)?.name ?? "another chapter";
   const personLabel = (p: Profile) =>
@@ -130,15 +132,17 @@ export function ChapterMembers({
       toast.error(error.message);
       return;
     }
-    toast.success("Member removed. Their industry seat is open again.");
+    toast.success("Member removed. Any industry seat they held is open again.");
     setRemovingId(null);
     await onChanged();
   }
 
-  const seatSelect = (id: string) => (
+  // Administrators can take the Admin seat, which never runs out, so it is their default.
+  const seatSelect = (id: string, forAdmin = false) => (
     <div className="space-y-2">
       <Label htmlFor={id}>Industry seat</Label>
-      <select id={id} name="industry" className={selectClass} required disabled={noSeats}>
+      <select key={String(forAdmin)} id={id} name="industry" className={selectClass} defaultValue={forAdmin ? ADMIN_SEAT : ""} required disabled={noSeats && !forAdmin}>
+        {forAdmin && <option value={ADMIN_SEAT}>{ADMIN_SEAT_LABEL}</option>}
         <option value="">{noSeats ? "No open seats" : "Choose an open seat"}</option>
         {openSeats.map((seat) => (
           <option key={seat.industry_id} value={seat.industry_id}>
@@ -171,7 +175,7 @@ export function ChapterMembers({
               Someone new
             </Button>
           </div>
-          {noSeats && (
+          {noSeats && !(mode === "existing" && pickedAdmin) && (
             <p className="mb-3 text-sm text-muted-foreground">
               This chapter has no open industry seats. Open or add seats on the <Link to="/admin/seats" className="text-primary underline">Seats</Link> page first.
             </p>
@@ -206,9 +210,9 @@ export function ChapterMembers({
                   <p className="text-xs text-muted-foreground">Everyone with an account already has a seat. Use "Someone new" to add a new person.</p>
                 )}
               </div>
-              {seatSelect(`add-seat-${chapter.id}`)}
+              {seatSelect(`add-seat-${chapter.id}`, pickedAdmin)}
               <div className="md:col-span-2">
-                <Button type="submit" disabled={busy || noSeats || noOne}>
+                <Button type="submit" disabled={busy || (noSeats && !pickedAdmin) || noOne}>
                   {busy ? "Saving" : moving ? `Move to ${chapter.name}` : `Add to ${chapter.name}`}
                 </Button>
               </div>

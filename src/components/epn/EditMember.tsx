@@ -5,6 +5,7 @@ import { Pencil, X } from "lucide-react";
 import { toast } from "sonner";
 import { rpc } from "@/lib/actions.functions";
 import { getMemberProfile, saveMemberProfile } from "@/lib/profile.functions";
+import { ADMIN_SEAT, ADMIN_SEAT_LABEL } from "@/lib/member-industries";
 import { selectClass } from "@/components/epn/Admin";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +25,9 @@ export function EditMemberPanel({
   memberId,
   membershipId,
   currentIndustryId,
+  currentIndustryName,
+  isAdminPerson,
+  canUseAdminSeat,
   openIndustries,
   proxyFor,
   proxyTargets,
@@ -33,6 +37,10 @@ export function EditMemberPanel({
   memberId: string;
   membershipId: string;
   currentIndustryId: string | null;
+  currentIndustryName: string | null;
+  /** This person is an administrator, so having no industry seat means they use the Admin seat. */
+  isAdminPerson: boolean;
+  canUseAdminSeat: boolean;
   openIndustries: { id: string; name: string }[];
   proxyFor: string | null;
   proxyTargets: { id: string; name: string }[];
@@ -94,7 +102,7 @@ export function EditMemberPanel({
   }
 
   const industryOptions = [
-    ...(currentIndustryId && p.industry_name ? [{ id: currentIndustryId, name: `${p.industry_name} (current)` }] : []),
+    ...(currentIndustryId && currentIndustryName ? [{ id: currentIndustryId, name: `${currentIndustryName} (current)` }] : []),
     ...openIndustries.filter((i) => i.id !== currentIndustryId),
   ];
 
@@ -112,7 +120,8 @@ export function EditMemberPanel({
       </F> :
       <F id={`em-industry-${memberId}`} label="Industry seat" hint={proxyFor ? "Choose an open seat to make this person a full member." : "Only open seats in this chapter are listed."}>
         <select id={`em-industry-${memberId}`} name="industry" className={selectClass} defaultValue={currentIndustryId ?? ""}>
-          {!currentIndustryId && <option value="">{proxyFor ? "Choose seat" : "No seat"}</option>}
+          {!currentIndustryId && <option value="">{proxyFor ? "Choose seat" : isAdminPerson ? "Admin (current)" : "No seat"}</option>}
+          {canUseAdminSeat && (currentIndustryId || proxyFor) && <option value={ADMIN_SEAT}>{ADMIN_SEAT_LABEL}</option>}
           {industryOptions.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
         </select>
       </F>}
