@@ -53,7 +53,7 @@ export const getMyProfile = createServerFn({ method: "GET" })
 
 export const saveMyProfile = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(profileUpdate)
+  .validator(profileUpdate)
   .handler(async ({ data, context }) => {
     const { updateOwnProfile } = await import("@/server/profile");
     const { toWire } = await import("@/server/wire");
@@ -63,7 +63,7 @@ export const saveMyProfile = createServerFn({ method: "POST" })
 
 export const getMemberProfile = createServerFn({ method: "GET" })
   .middleware([requireUser])
-  .inputValidator(z.object({ memberId: z.string().uuid() }))
+  .validator(z.object({ memberId: z.guid() }))
   .handler(async ({ data, context }) => {
     const { getMemberForEdit } = await import("@/server/profile");
     const { toWire } = await import("@/server/wire");
@@ -72,7 +72,7 @@ export const getMemberProfile = createServerFn({ method: "GET" })
 
 export const saveMemberProfile = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(profileUpdate.extend({ memberId: z.string().uuid(), email: z.string().max(320).optional() }))
+  .validator(profileUpdate.extend({ memberId: z.guid(), email: z.string().max(320).optional() }))
   .handler(async ({ data, context }) => {
     const { updateMember } = await import("@/server/profile");
     const { toWire } = await import("@/server/wire");
@@ -83,7 +83,7 @@ export const saveMemberProfile = createServerFn({ method: "POST" })
 
 export const uploadMyPhoto = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(z.object({ dataUrl: z.string().max(2_100_000) }))
+  .validator(z.object({ dataUrl: z.string().max(2_100_000) }))
   .handler(async ({ data, context }) => {
     const { saveOwnPhoto } = await import("@/server/profile");
     const version = await friendly(() => saveOwnPhoto(context.db, context.user.id, data.dataUrl));

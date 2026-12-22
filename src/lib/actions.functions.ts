@@ -4,7 +4,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireUser } from "@/lib/middleware";
 
-const id = z.string().uuid();
+const id = z.guid();
 const optId = id.nullish();
 const text = z.string().max(20_000);
 const optText = text.nullish();
@@ -90,8 +90,8 @@ export type ActionName = keyof typeof actionSchemas;
 
 export const runAction = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator((input: { name: ActionName; args: Record<string, unknown> }) =>
-    z.object({ name: z.string().max(64), args: z.record(z.unknown()).default({}) }).parse(input),
+  .validator((input: { name: ActionName; args: Record<string, unknown> }) =>
+    z.object({ name: z.string().max(64), args: z.record(z.string(), z.unknown()).default({}) }).parse(input),
   )
   .handler(async ({ data, context }) => {
     const schema = actionSchemas[data.name as ActionName];

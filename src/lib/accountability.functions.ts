@@ -41,8 +41,8 @@ export const getMyAccountability = createServerFn({ method: "GET" })
 
 export const saveMyGoal = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(
-    z.object({ id: z.string().uuid().optional(), title: z.string().max(300), why_it_matters: text(2100), success_measure: text(2100), quarter: z.string().max(16), visibility }),
+  .validator(
+    z.object({ id: z.guid().optional(), title: z.string().max(300), why_it_matters: text(2100), success_measure: text(2100), quarter: z.string().max(16), visibility }),
   )
   .handler(async ({ data, context }) => {
     const { saveGoal } = await import("@/server/accountability");
@@ -51,7 +51,7 @@ export const saveMyGoal = createServerFn({ method: "POST" })
 
 export const setMyGoalStatus = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(z.object({ id: z.string().uuid(), status: z.enum(["on_track", "at_risk", "done", "dropped"]) }))
+  .validator(z.object({ id: z.guid(), status: z.enum(["on_track", "at_risk", "done", "dropped"]) }))
   .handler(async ({ data, context }) => {
     const { setGoalStatus } = await import("@/server/accountability");
     await friendly(() => setGoalStatus(context.db, context.user.id, data));
@@ -60,7 +60,7 @@ export const setMyGoalStatus = createServerFn({ method: "POST" })
 
 export const addMyGoalUpdate = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(z.object({ goalId: z.string().uuid(), body: z.string().max(2100) }))
+  .validator(z.object({ goalId: z.guid(), body: z.string().max(2100) }))
   .handler(async ({ data, context }) => {
     const { addGoalUpdate } = await import("@/server/accountability");
     await friendly(() => addGoalUpdate(context.db, context.user.id, data));
@@ -69,7 +69,7 @@ export const addMyGoalUpdate = createServerFn({ method: "POST" })
 
 export const deleteMyGoal = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(z.object({ id: z.string().uuid() }))
+  .validator(z.object({ id: z.guid() }))
   .handler(async ({ data, context }) => {
     const { deleteGoal } = await import("@/server/accountability");
     await friendly(() => deleteGoal(context.db, context.user.id, data));
@@ -78,7 +78,7 @@ export const deleteMyGoal = createServerFn({ method: "POST" })
 
 export const saveMyCheckin = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator(
+  .validator(
     z.object({ last_commitment_done: z.boolean().nullable(), accomplished: text(3100), next_commitment: text(2100), need_help: text(2100), visibility }),
   )
   .handler(async ({ data, context }) => {

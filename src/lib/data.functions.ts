@@ -11,7 +11,7 @@ import type { Database } from "@/lib/db-types";
 type Tables = Database["public"]["Tables"];
 type Row<T extends keyof Tables> = Tables[T]["Row"];
 
-const chapterFilter = z.object({ chapter: z.string().uuid().optional() }).default({});
+const chapterFilter = z.object({ chapter: z.guid().optional() }).default({});
 
 async function helpers() {
   const drizzle = await import("drizzle-orm");
@@ -103,12 +103,12 @@ const applicationInput = z.object({
   phone: z.string().max(64).nullable(),
   business_name: z.string().max(255),
   website: z.string().max(2000).nullable(),
-  industry_id: z.string().uuid().nullable(),
+  industry_id: z.guid().nullable(),
   industry_other: z.string().max(255).nullable(),
   city: z.string().max(255).nullable(),
   years_in_business: z.number().int().min(0).max(200).nullable(),
   owns_business: z.boolean(),
-  chapter_id: z.string().uuid().nullable(),
+  chapter_id: z.guid().nullable(),
   wants: z.string().max(10_000).nullable(),
   contributes: z.string().max(10_000).nullable(),
   referred_by: z.string().max(255).nullable(),
@@ -120,7 +120,7 @@ const applicationInput = z.object({
 
 export const submitApplication = createServerFn({ method: "POST" })
   .middleware([requireUser])
-  .inputValidator((input: z.input<typeof applicationInput>) => applicationInput.parse(input))
+  .validator((input: z.input<typeof applicationInput>) => applicationInput.parse(input))
   .handler(async ({ data, context }) => {
     const { submitApplication: submit } = await import("@/server/actions");
     const id = await context.db.transaction((tx) => submit(tx, context.user.id, data));
@@ -201,10 +201,10 @@ export const getAdminIndustries = createServerFn({ method: "GET" })
 
 export const getApplicationsPage = createServerFn({ method: "GET" })
   .middleware([requireUser])
-  .inputValidator((input: { chapter?: string; status?: string }) =>
+  .validator((input: { chapter?: string; status?: string }) =>
     z
       .object({
-        chapter: z.string().uuid().optional(),
+        chapter: z.guid().optional(),
         status: z.enum(["under_review", "more_info", "waitlisted", "approved", "declined"]).optional(),
       })
       .parse(input ?? {}),
@@ -274,7 +274,7 @@ export const getRolesPage = createServerFn({ method: "GET" })
 
 export const getPaymentsPage = createServerFn({ method: "GET" })
   .middleware([requireUser])
-  .inputValidator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
+  .validator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
   .handler(async ({ data, context }) => {
     const { desc, eq, inArray, s, toWire } = await helpers();
     const { db, user } = context;
@@ -300,7 +300,7 @@ export const getPaymentsPage = createServerFn({ method: "GET" })
 
 export const getPartnersPage = createServerFn({ method: "GET" })
   .middleware([requireUser])
-  .inputValidator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
+  .validator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
   .handler(async ({ data, context }) => {
     const { and, desc, eq, inArray, s, toWire } = await helpers();
     const { db, user } = context;
@@ -428,7 +428,7 @@ export const getChapterMembershipSummary = createServerFn({ method: "GET" })
 
 export const getEngagementPage = createServerFn({ method: "GET" })
   .middleware([requireUser])
-  .inputValidator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
+  .validator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
   .handler(async ({ data, context }) => {
     const { and, desc, eq, inArray, s, toWire } = await helpers();
     const { adminEngagement } = await import("@/server/actions");
@@ -497,7 +497,7 @@ export const getStandardsPage = createServerFn({ method: "GET" })
 
 export const getMembersPage = createServerFn({ method: "GET" })
   .middleware([requireUser])
-  .inputValidator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
+  .validator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
   .handler(async ({ data, context }) => {
     const { desc, inArray, s, toWire } = await helpers();
     const { db, user } = context;
@@ -524,7 +524,7 @@ export const getMembersPage = createServerFn({ method: "GET" })
 
 export const getSeatsPage = createServerFn({ method: "GET" })
   .middleware([requireUser])
-  .inputValidator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
+  .validator((input: { chapter?: string }) => chapterFilter.parse(input ?? {}))
   .handler(async ({ data, context }) => {
     const { asc, desc, eq, inArray, s, toWire } = await helpers();
     const { db, user } = context;
