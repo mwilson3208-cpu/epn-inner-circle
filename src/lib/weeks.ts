@@ -1,8 +1,9 @@
 // Week and quarter labels for goals and weekly check-ins, in the chapter's time zone.
+import { DEFAULT_TIME_ZONE, safeTimeZone } from "./timezones";
 
 /** The calendar date (YYYY-MM-DD) for an instant in a time zone. */
-export function dateInZone(at: Date, timeZone = "America/Chicago"): string {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at);
+export function dateInZone(at: Date, timeZone = DEFAULT_TIME_ZONE): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: safeTimeZone(timeZone), year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at);
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}`;
 }

@@ -9,6 +9,7 @@ import {
   getChapterComments,
   type ChapterComment,
 } from "@/lib/chapter-comments.functions";
+import { safeTimeZone } from "@/lib/timezones";
 import { Card, EmptyState } from "./Section";
 import { selectClass } from "./Admin";
 import { Button } from "@/components/ui/button";
@@ -192,7 +193,7 @@ function CommentItem({
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
-    timeZone: timezone,
+    timeZone: safeTimeZone(timezone),
   });
 
   return (
