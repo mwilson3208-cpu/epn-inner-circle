@@ -4,10 +4,10 @@ import { useState, type FormEvent } from "react";
 import { Pencil, X } from "lucide-react";
 import { toast } from "sonner";
 import { rpc } from "@/lib/actions.functions";
-import { getChapterLeaders, getChapterMembershipSummary, getChapterRosters } from "@/lib/data.functions";
+import { getChapterLeaders, getChapterMembershipSummary } from "@/lib/data.functions";
 import { ChapterMembers } from "@/components/epn/ChapterMembers";
 import { isLeaderOrAdmin, meQuery } from "@/lib/session";
-import { adminChaptersQuery, adminProfilesQuery, formatLabel, formatMoney, throwIfError, type Chapter } from "@/lib/admin";
+import { adminChaptersQuery, adminProfilesQuery, chapterRostersQuery, formatLabel, formatMoney, throwIfError, type Chapter } from "@/lib/admin";
 import { AdminError, AdminLoading, AdminScreen, selectClass, StatusBadge } from "@/components/epn/Admin";
 import { Card, EmptyState } from "@/components/epn/Section";
 import { Button } from "@/components/ui/button";
@@ -24,17 +24,12 @@ const chapterMembershipsQuery = queryOptions({
   queryFn: () => getChapterMembershipSummary(),
 });
 
-const rostersQuery = queryOptions({
-  queryKey: ["admin", "chapter-rosters"],
-  queryFn: () => getChapterRosters(),
-});
-
 export const Route = createFileRoute("/_authenticated/_member/admin_/chapters")({
   beforeLoad: async ({ context }) => {
     const me = await context.queryClient.ensureQueryData(meQuery);
     if (!me || !isLeaderOrAdmin(me.roles)) throw new Error("Chapter Leader or EPN Administrator access required.");
   },
-  loader: async ({ context }) => { await Promise.all([context.queryClient.ensureQueryData(adminChaptersQuery), context.queryClient.ensureQueryData(adminProfilesQuery), context.queryClient.ensureQueryData(leadersQuery), context.queryClient.ensureQueryData(chapterMembershipsQuery), context.queryClient.ensureQueryData(rostersQuery)]); },
+  loader: async ({ context }) => { await Promise.all([context.queryClient.ensureQueryData(adminChaptersQuery), context.queryClient.ensureQueryData(adminProfilesQuery), context.queryClient.ensureQueryData(leadersQuery), context.queryClient.ensureQueryData(chapterMembershipsQuery), context.queryClient.ensureQueryData(chapterRostersQuery)]); },
   pendingComponent: AdminLoading, errorComponent: AdminError,
   head: () => ({ meta: [
     { title: "Chapters | EPN Admin" }, { name: "description", content: "Create and edit chapters, pricing, meeting details, capacity, and Chapter Leaders." },
@@ -51,7 +46,7 @@ function ChaptersAdmin() {
   const { data: profiles } = useSuspenseQuery(adminProfilesQuery);
   const { data: leaders } = useSuspenseQuery(leadersQuery);
   const { data: memberships } = useSuspenseQuery(chapterMembershipsQuery);
-  const { data: rosters } = useSuspenseQuery(rostersQuery);
+  const { data: rosters } = useSuspenseQuery(chapterRostersQuery);
   const [busy, setBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const isAdmin = me?.roles.includes("epn_admin") ?? false;
@@ -106,7 +101,8 @@ function ChaptersAdmin() {
               profiles={profiles}
               seatHolders={rosters.seatHolders}
               myId={me?.userId}
-              onChanged={() => qc.invalidateQueries({ queryKey: ["admin"] })}
+              isAdmin={isAdmin}
+              onChanged={async () => { await Promise.all([qc.invalidateQueries({ queryKey: ["admin"] }), qc.invalidateQueries({ queryKey: ["me"] })]); }}
             />
             <div className="mt-5 rounded-lg border border-border p-4"><p className="font-semibold">Chapter Leaders</p>{chapterLeaders.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No leaders assigned.{isAdmin ? " Assign one below." : ""}</p> : <ul className="mt-3 space-y-2">{chapterLeaders.map((leader) => <li key={leader.id} className="flex flex-col gap-2 text-sm sm:flex-row sm:items-center sm:justify-between"><span>{profiles.find((profile) => profile.id === leader.user_id)?.full_name ?? "Member"}</span>{isAdmin && <form onSubmit={(event) => setLeader(event, chapter.id, false, leader.user_id)}><Button type="submit" size="sm" variant="outline" disabled={busy}>Remove leader</Button></form>}</li>)}</ul>}{isAdmin && <form onSubmit={(event) => setLeader(event, chapter.id, true)} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"><div className="flex-1 space-y-2"><Label htmlFor={`leader-${chapter.id}`}>Assign a leader</Label><select id={`leader-${chapter.id}`} name="user" className={selectClass} required><option value="">Choose a member</option>{profiles.filter((profile) => !chapterLeaders.some((leader) => leader.user_id === profile.id) && memberships.some((membership) => membership.user_id === profile.id && membership.chapter_id === chapter.id && membership.status === "active")).map((profile) => <option key={profile.id} value={profile.id}>{profile.full_name || profile.email}</option>)}</select></div><Button type="submit" variant="outline" disabled={busy}>Assign leader</Button></form>}</div>
           </Card>;

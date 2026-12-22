@@ -176,6 +176,13 @@ async function lockMembership(db: Tx, id: string, notEnded: boolean) {
 
 // ---------------------------------------------------------------- seats & members
 
+/** Administrators may seat themselves in a chapter. Chapter Leaders may not. */
+async function assertMayAssignSelf(db: Q, uid: string, user: string) {
+  if (user === uid && !(await isAdmin(db, uid))) {
+    fail("You cannot assign a seat to yourself. Another leader or an EPN Administrator must do this.");
+  }
+}
+
 export async function assignMemberToSeat(
   tx: Tx,
   uid: string,
@@ -185,7 +192,7 @@ export async function assignMemberToSeat(
   application: string | null = null,
 ): Promise<string> {
   await assertChapterManager(tx, uid, chapter);
-  if (user === uid) fail("You cannot assign a seat to yourself. Another leader or administrator must do this.");
+  await assertMayAssignSelf(tx, uid, user);
   const [s] = await tx
     .select()
     .from(industrySeats)
@@ -263,7 +270,6 @@ async function activateMembership(tx: Tx, user: string, chapter: string, industr
 }
 
 export async function adminAssignMember(tx: Tx, uid: string, a: { _user: string; _chapter: string; _industry: string }) {
-  if (a._user === uid) fail("You cannot assign a seat to yourself");
   const m = await assignMemberToSeat(tx, uid, a._user, a._chapter, a._industry, null);
   await audit(tx, uid, "member_added", "membership", m, { chapter_id: a._chapter, member_id: a._user });
   return m;
@@ -271,7 +277,7 @@ export async function adminAssignMember(tx: Tx, uid: string, a: { _user: string;
 
 export async function adminAssignOpenMember(tx: Tx, uid: string, a: { _user: string; _chapter: string; _industry: string }) {
   await assertChapterManager(tx, uid, a._chapter);
-  if (a._user === uid) fail("You cannot assign a seat to yourself. No member was added.");
+  await assertMayAssignSelf(tx, uid, a._user);
   const [seat] = await tx
     .select()
     .from(industrySeats)
@@ -475,12 +481,9 @@ export async function adminRemoveMember(tx: Tx, uid: string, a: { _membership: s
   if (!m) fail("Active membership not found");
   const mem = m!;
   await assertChapterManager(tx, uid, mem.chapter_id);
-  const adminRole = await tx
-    .select({ id: userRoles.id })
-    .from(userRoles)
-    .where(and(eq(userRoles.user_id, mem.user_id), eq(userRoles.role, "epn_admin")))
-    .limit(1);
-  if (adminRole.length) fail("Remove the EPN Administrator role before removing this member");
+  // Taking an administrator out of a chapter ends only the membership; they keep their admin rights.
+  const targetIsAdmin = await isAdmin(tx, mem.user_id);
+  if (targetIsAdmin && !(await isAdmin(tx, uid))) fail("Only an EPN Administrator can remove an administrator from a chapter");
   const reason = a._reason.trim();
   await tx
     .update(chapterMemberships)
@@ -500,7 +503,10 @@ export async function adminRemoveMember(tx: Tx, uid: string, a: { _membership: s
     .limit(1);
   if (!active.length) await tx.delete(userRoles).where(and(eq(userRoles.user_id, mem.user_id), eq(userRoles.role, "member")));
   await dropLeaderRoleIfNoChapters(tx, mem.user_id);
-  await tx.update(profiles).set({ is_former_member: true }).where(eq(profiles.id, mem.user_id));
+  await tx
+    .update(profiles)
+    .set(targetIsAdmin ? { industry_id: null } : { is_former_member: true })
+    .where(eq(profiles.id, mem.user_id));
   await notifyAdmins(tx, "An industry seat opened", "A member removal released a seat. Review the waiting list.", "/admin/seats");
   await audit(tx, uid, "member_removed", "membership", mem.id, {
     chapter_id: mem.chapter_id,
@@ -1148,6 +1154,7 @@ export async function adminUpdateReport(
       if (a._action === "suspend") {
         await tx.update(chapterMemberships).set({ status: "paused" }).where(eq(chapterMemberships.id, m!.id));
       } else {
+        if (await isAdmin(tx, member!)) fail("Remove the EPN Administrator role before removing this member");
         await adminRemoveMember(tx, uid, { _membership: m!.id, _reason: `Removed after report ${report.id}` });
       }
     }
