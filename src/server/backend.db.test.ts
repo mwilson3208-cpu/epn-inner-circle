@@ -380,6 +380,54 @@ describe("roles and removal", () => {
     await db.transaction((tx) => act.adminRemoveMember(tx, admin, { _membership: m!.id, _reason: "Done" }));
   });
 
+  it("lets admins belong to several chapters, but keeps members to one", async () => {
+    const open = async (chapter: string) =>
+      (await db.select().from(s.industrySeats).where(and(eq(s.industrySeats.chapter_id, chapter), eq(s.industrySeats.status, "open"))).limit(3)).map((r) => r.industry_id);
+    const [a1, a2] = await open(chapterA);
+    const [b1, b2, b3] = await open(chapterB);
+    const join = (user: string, chapter: string, industry: string) =>
+      db.transaction((tx) => act.adminAssignOpenMember(tx, admin, { _user: user, _chapter: chapter, _industry: industry }));
+    const industryOf = async (id: string) => (await db.select().from(s.profiles).where(eq(s.profiles.id, id)))[0]!.industry_id;
+    const inChat = async (user: string, chapter: string) => {
+      const [row] = await db
+        .select({ left_at: s.conversationParticipants.left_at })
+        .from(s.conversationParticipants)
+        .innerJoin(s.conversations, eq(s.conversations.id, s.conversationParticipants.conversation_id))
+        .where(and(eq(s.conversations.chapter_id, chapter), eq(s.conversationParticipants.user_id, user)));
+      return !!row && row.left_at === null;
+    };
+
+    await inviteAdminCore(db, admin, { fullName: "Multi Admin", email: "multi@example.com" });
+    const multi = (await db.select().from(s.users).where(eq(s.users.email, "multi@example.com")))[0]!.id;
+    const inA = await join(multi, chapterA, a1!);
+    const { userId, existing } = await createMemberAccountCore(db, admin, { email: "multi@example.com", fullName: "x", chapterId: chapterB, industryId: b1! });
+    expect([userId, existing]).toEqual([multi, true]);
+    expect((await seatOf(chapterA, a1!)).member_id).toBe(multi);
+    expect((await seatOf(chapterB, b1!)).member_id).toBe(multi);
+    expect(await industryOf(multi)).toBe(a1);
+
+    // One seat per chapter, no moving into a chapter they are already in, and no losing admin while in two
+    await expect(join(multi, chapterB, b2!)).rejects.toThrow("already holds an industry seat");
+    await expect(db.transaction((tx) => act.adminMoveMember(tx, admin, { _membership: inA, _to_chapter: chapterB, _to_industry: b2! }))).rejects.toThrow("already belong");
+    const dropAdmin = () => db.transaction((tx) => act.adminSetRole(tx, admin, { _user: multi, _role: "epn_admin", _assign: false }));
+    await expect(dropAdmin()).rejects.toThrow("several chapters");
+
+    // Leaving one chapter keeps the other
+    await db.transaction((tx) => act.adminRemoveMember(tx, admin, { _membership: inA, _reason: "Done" }));
+    expect((await seatOf(chapterA, a1!)).status).toBe("open");
+    expect((await seatOf(chapterB, b1!)).member_id).toBe(multi);
+    expect([await inChat(multi, chapterA), await inChat(multi, chapterB)]).toEqual([false, true]);
+    expect(await industryOf(multi)).toBe(b1);
+
+    // Once they are a regular member, one chapter only, whichever way they are added
+    await dropAdmin();
+    await expect(join(multi, chapterA, a2!)).rejects.toThrow("already holds an industry seat");
+    const { userId: member } = await createMemberAccountCore(db, admin, { email: "single@example.com", fullName: "Single", chapterId: chapterB, industryId: b3! });
+    const { userId: proxy } = await createMemberAccountCore(db, admin, { email: "stand-in@example.com", fullName: "Stand-in", chapterId: chapterB, industryId: "", proxyFor: member });
+    await expect(join(proxy, chapterA, a2!)).rejects.toThrow("already belongs to McAllen");
+    expect((await seatOf(chapterA, a2!)).status).toBe("open");
+  });
+
   it("lets a member keep goals and weekly check-ins that only they can change", async () => {
     const acc = await import("./accountability");
     const { userId: m1 } = await createMemberAccountCore(db, admin, { email: "goal1@example.com", fullName: "G1", chapterId: chapterA, industryId: "", newIndustryName: "Goal Industry One" });

@@ -1,5 +1,5 @@
-// On the Roles page: shows which chapter an administrator belongs to, and lets administrators
-// (themselves included) join a chapter, move to another one, or leave it.
+// On the Roles page: shows the chapters an administrator belongs to, and lets administrators
+// (themselves included) join more chapters, move between them, or leave one.
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { rpc } from "@/lib/actions.functions";
@@ -14,29 +14,36 @@ export function AdminChapter({
   userId,
   name,
   chapters,
-  membership,
+  memberships,
   openSeats,
   onChanged,
 }: {
   userId: string;
   name: string;
   chapters: Chapter[];
-  /** Their current membership, if they are in a chapter. */
-  membership: ChapterRosterMember | undefined;
+  /** Every chapter they are in now. Administrators can be in several. */
+  memberships: ChapterRosterMember[];
   openSeats: ChapterOpenSeat[];
   onChanged: () => Promise<void>;
 }) {
-  const [panel, setPanel] = useState<"assign" | "remove" | null>(null);
+  const [panel, setPanel] = useState<{ kind: "add" | "move" | "remove"; id?: string } | null>(null);
   const [chapterId, setChapterId] = useState("");
   const [industryId, setIndustryId] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const current = chapters.find((chapter) => chapter.id === membership?.chapter_id);
-  const choices = chapters.filter((chapter) => chapter.id !== membership?.chapter_id);
+  const nameOf = (id: string | undefined) =>
+    chapters.find((chapter) => chapter.id === id)?.name ?? "Unknown chapter";
+  const choices = chapters.filter(
+    (chapter) => !memberships.some((item) => item.chapter_id === chapter.id),
+  );
   const seats = openSeats.filter((seat) => seat.chapter_id === chapterId);
+  // The membership being moved or removed; undefined while adding a chapter.
+  const membership = memberships.find((item) => item.membership_id === panel?.id);
+  const isOpen = (kind: "add" | "move" | "remove", id?: string) =>
+    panel?.kind === kind && panel.id === id;
 
-  function open(next: "assign" | "remove") {
-    setPanel(panel === next ? null : next);
+  function toggle(kind: "add" | "move" | "remove", id?: string) {
+    setPanel(isOpen(kind, id) ? null : { kind, ...(id ? { id } : {}) });
     setChapterId("");
     setIndustryId("");
   }
@@ -67,8 +74,7 @@ export function AdminChapter({
           _chapter: chapterId,
           _industry: industryId,
         });
-    const chapterName = chapters.find((chapter) => chapter.id === chapterId)?.name;
-    await finish(error, `${name} is now a member of ${chapterName}.`);
+    await finish(error, `${name} is now a member of ${nameOf(chapterId)}.`);
   }
 
   async function remove(event: FormEvent<HTMLFormElement>) {
@@ -80,49 +86,75 @@ export function AdminChapter({
       _membership: membership.membership_id,
       _reason: reason,
     });
-    await finish(error, `${name} is no longer in a chapter. They are still an administrator.`);
+    await finish(
+      error,
+      `${name} is no longer in ${nameOf(membership.chapter_id)}. They are still an administrator.`,
+    );
   }
 
   return (
     <div className="border-t border-border pt-3 text-sm">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p>
-          <span className="text-muted-foreground">Chapter:</span>{" "}
-          {membership ? (current?.name ?? "Unknown chapter") : "Not a chapter member"}
-          {membership?.industry_name && (
-            <span className="text-muted-foreground"> · {membership.industry_name}</span>
-          )}
-          {membership && membership.status !== "active" && (
-            <span className="ml-2">
-              <StatusBadge value={membership.status} />
-            </span>
-          )}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {(!membership || choices.length > 0) && (
-            <Button
-              size="sm"
-              variant={membership ? "outline" : "default"}
-              onClick={() => open("assign")}
-              aria-expanded={panel === "assign"}
-            >
-              {panel === "assign" ? "Cancel" : membership ? "Move chapter" : "Assign to a chapter"}
-            </Button>
-          )}
-          {membership && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => open("remove")}
-              aria-expanded={panel === "remove"}
-            >
-              {panel === "remove" ? "Cancel" : "Remove from chapter"}
-            </Button>
-          )}
-        </div>
+      <div className="space-y-3">
+        {memberships.length === 0 && (
+          <p>
+            <span className="text-muted-foreground">Chapter:</span> Not a chapter member
+          </p>
+        )}
+        {memberships.map((item) => (
+          <div
+            key={item.membership_id}
+            className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <p>
+              <span className="text-muted-foreground">Chapter:</span> {nameOf(item.chapter_id)}
+              {item.industry_name && (
+                <span className="text-muted-foreground"> · {item.industry_name}</span>
+              )}
+              {item.status !== "active" && (
+                <span className="ml-2">
+                  <StatusBadge value={item.status} />
+                </span>
+              )}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {choices.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => toggle("move", item.membership_id)}
+                  aria-expanded={isOpen("move", item.membership_id)}
+                >
+                  {isOpen("move", item.membership_id) ? "Cancel" : "Move chapter"}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => toggle("remove", item.membership_id)}
+                aria-expanded={isOpen("remove", item.membership_id)}
+              >
+                {isOpen("remove", item.membership_id) ? "Cancel" : "Remove from chapter"}
+              </Button>
+            </div>
+          </div>
+        ))}
+        {choices.length > 0 && (
+          <Button
+            size="sm"
+            variant={isOpen("add") ? "outline" : "default"}
+            onClick={() => toggle("add")}
+            aria-expanded={isOpen("add")}
+          >
+            {isOpen("add")
+              ? "Cancel"
+              : memberships.length
+                ? "Add another chapter"
+                : "Assign to a chapter"}
+          </Button>
+        )}
       </div>
 
-      {panel === "assign" && (
+      {(panel?.kind === "add" || (panel?.kind === "move" && membership)) && (
         <form onSubmit={assign} className="mt-4 grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor={`admin-chapter-${userId}`}>Chapter</Label>
@@ -171,8 +203,8 @@ export function AdminChapter({
           <div className="space-y-3 md:col-span-2">
             <p className="text-xs text-muted-foreground">
               {membership
-                ? `This gives up their seat in ${current?.name ?? "their current chapter"}. A person can belong to one chapter at a time.`
-                : "They take this industry seat like any other member. A person can belong to one chapter at a time."}
+                ? `This gives up their seat in ${nameOf(membership.chapter_id)}. To keep it, use Add another chapter instead.`
+                : "They take this industry seat like any other member. Administrators can belong to several chapters."}
             </p>
             <Button type="submit" disabled={busy || !chapterId || !industryId}>
               {busy ? "Saving" : membership ? "Move to this chapter" : "Assign to this chapter"}
@@ -181,11 +213,12 @@ export function AdminChapter({
         </form>
       )}
 
-      {panel === "remove" && (
+      {panel?.kind === "remove" && membership && (
         <form onSubmit={remove} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex-1 space-y-2">
             <Label htmlFor={`admin-reason-${userId}`}>
-              Reason (kept in the records). Administrator rights stay in place.
+              Reason for leaving {nameOf(membership.chapter_id)} (kept in the records).
+              Administrator rights stay in place.
             </Label>
             <Input id={`admin-reason-${userId}`} name="reason" required />
           </div>

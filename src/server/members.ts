@@ -22,20 +22,30 @@ export interface AddMemberInput {
 
 /**
  * The existing account for this email, if it can be added to a chapter. People already in a chapter
- * are refused with where they are, so the administrator knows to move them instead.
+ * are refused with where they are, so the administrator knows to move them instead. Administrators
+ * can be in several chapters, so they are only refused for a chapter they are already in.
  */
-async function existingAccountToAdd(tx: Tx, email: string): Promise<string | null> {
+async function existingAccountToAdd(tx: Tx, email: string, chapterId: string): Promise<string | null> {
   const account = await findUserByEmail(tx, email);
   if (!account) return null;
+  const accountIsAdmin = await isAdmin(tx, account.id);
   const [current] = await tx
     .select({ chapter: chapters.name })
     .from(chapterMemberships)
     .innerJoin(chapters, eq(chapters.id, chapterMemberships.chapter_id))
-    .where(and(eq(chapterMemberships.user_id, account.id), ne(chapterMemberships.status, "ended")))
+    .where(
+      and(
+        eq(chapterMemberships.user_id, account.id),
+        ne(chapterMemberships.status, "ended"),
+        accountIsAdmin ? eq(chapterMemberships.chapter_id, chapterId) : undefined,
+      ),
+    )
     .limit(1);
   if (current) {
+    const already = `${account.full_name || email} is already a member of ${current.chapter}.`;
+    if (accountIsAdmin) throw new Error(already);
     throw new Error(
-      `${account.full_name || email} is already a member of ${current.chapter}. A person can belong to one chapter at a time. To change it, use Move member on their card.`,
+      `${already} A person can belong to one chapter at a time. To change it, use Move member on their card.`,
     );
   }
   return account.id;
@@ -60,7 +70,7 @@ export async function createMemberAccountCore(db: DB, uid: string, data: AddMemb
   const { userId, existing } = await db.transaction(async (tx) => {
     // Someone who already has an account (an administrator adding themselves, for example) is added
     // with that account. Leaders still get "already exists", so they cannot probe the directory.
-    const existingId = admin ? await existingAccountToAdd(tx, email) : null;
+    const existingId = admin ? await existingAccountToAdd(tx, email, data.chapterId) : null;
     if (existingId) {
       if (proxyFor) {
         await adminAddProxyMember(tx, uid, { _user: existingId, _chapter: data.chapterId, _proxy_for: proxyFor });

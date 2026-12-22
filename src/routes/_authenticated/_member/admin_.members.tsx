@@ -113,7 +113,7 @@ function MembersAdmin() {
   const rows = data.memberships.filter((membership) => {
     const profile = profiles.find((item) => item.id === membership.user_id);
     const seat = data.seats.find((item) => item.member_id === membership.user_id && item.chapter_id === membership.chapter_id);
-    const industry = industries.find((item) => item.id === seat?.industry_id || item.id === profile?.industry_id);
+    const industry = industries.find((item) => item.id === (seat?.industry_id ?? profile?.industry_id));
     const haystack = `${profile?.full_name ?? ""} ${profile?.business_name ?? ""} ${profile?.email ?? ""} ${industry?.name ?? ""}`.toLowerCase();
     return !query || haystack.includes(query);
   });
@@ -145,7 +145,7 @@ function MembersAdmin() {
         const profile = profiles.find((item) => item.id === membership.user_id);
         const chapter = chapters.find((item) => item.id === membership.chapter_id);
         const seat = data.seats.find((item) => item.member_id === membership.user_id && item.chapter_id === membership.chapter_id);
-        const industry = industries.find((item) => item.id === seat?.industry_id || item.id === profile?.industry_id);
+        const industry = industries.find((item) => item.id === (seat?.industry_id ?? profile?.industry_id));
         const isLeader = data.leaders.some((leader) => leader.user_id === membership.user_id && leader.chapter_id === membership.chapter_id);
         const moveChapter = moveChapters[membership.id] ?? "";
         const targetIndustries = openChapterIndustries(moveChapter, data.seats, industries);
