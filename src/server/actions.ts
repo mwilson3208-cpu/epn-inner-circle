@@ -11,6 +11,7 @@ import {
   applicationNotes,
   applications,
   auditLog,
+  chapterComments,
   chapterLeaders,
   chapterMemberships,
   chapters,
@@ -1201,6 +1202,7 @@ export async function exportFormerMemberData(db: Q, uid: string, a: { _user: str
     hot_seats: await db.select().from(hotSeatRequests).where(eq(hotSeatRequests.user_id, u)),
     help_requests: await db.select().from(helpRequests).where(eq(helpRequests.user_id, u)),
     messages: await db.select().from(messages).where(eq(messages.author_id, u)),
+    chapter_comments: await db.select().from(chapterComments).where(eq(chapterComments.author_id, u)),
     referrals: await db.select().from(referrals).where(or(eq(referrals.giver_id, u), eq(referrals.receiver_id, u))),
   };
 }
@@ -1268,7 +1270,7 @@ export async function deleteFormerMember(tx: Tx, uid: string, a: { _user: string
   await tx.delete(chapterMemberships).where(eq(chapterMemberships.user_id, u));
   await tx.delete(reports).where(eq(reports.reporter_id, u));
   await tx.update(auditLog).set({ actor_id: null }).where(eq(auditLog.actor_id, u));
-  // Deleting the account removes the profile, roles and sessions with it.
+  // Deleting the account removes the profile, roles, sessions and chapter comments with it.
   await tx.delete(users).where(eq(users.id, u));
 }
 

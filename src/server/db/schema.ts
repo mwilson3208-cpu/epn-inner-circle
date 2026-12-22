@@ -458,6 +458,26 @@ export const chapterFiles = mysqlTable("chapter_files", {
   created_at: createdAt(),
 });
 
+// ---------- chapter comments ----------
+// Open to members of every chapter, unlike the private chapter chat above. Kept in its own table
+// so the two can never be mixed up. Rules live in src/server/chapter-comments.ts.
+export const chapterComments = mysqlTable(
+  "chapter_comments",
+  {
+    id: pk(),
+    chapter_id: uuid("chapter_id")
+      .notNull()
+      .references(() => chapters.id, { onDelete: "cascade" }),
+    author_id: uuid("author_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    edited_at: ts("edited_at"),
+    created_at: createdAt(),
+  },
+  (t) => [index("chapter_comments_chapter_created").on(t.chapter_id, t.created_at)],
+);
+
 // ---------- notifications ----------
 export const notifications = mysqlTable(
   "notifications",
