@@ -29,6 +29,13 @@
       "when": 1796936751502,
       "tag": "0003_proxy_members",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1797969278593,
+      "tag": "0004_chapter_comments",
+      "breakpoints": true
     }
   ]
 }

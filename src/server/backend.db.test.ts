@@ -214,6 +214,59 @@ describe("applications", () => {
   });
 });
 
+describe("chapter comments", () => {
+  it("lets members manage their own comments at home and only add comments elsewhere", async () => {
+    const cc = await import("./chapter-comments");
+    const join = async (email: string, chapterId: string) =>
+      (await createMemberAccountCore(db, admin, { email, fullName: email, chapterId, industryId: "", newIndustryName: `Industry ${email}` })).userId;
+    const ann = await join("ann-c@example.com", chapterA);
+    const abe = await join("abe-c@example.com", chapterA);
+    const bob = await join("bob-c@example.com", chapterB);
+    const leader = (await db.select().from(s.users).where(eq(s.users.email, "leader-a@example.com")))[0]!.id;
+    const view = async (uid: string, chapterId: string, id: string) =>
+      (await cc.getChapterComments(db, uid, { chapterId })).comments.find((c) => c.id === id);
+
+    // Own chapter: add, edit, delete your own; not a neighbor's.
+    const home = await cc.addChapterComment(db, ann, { chapterId: chapterA, body: " Hello " });
+    await cc.editChapterComment(db, ann, { id: home, body: "Hello all" });
+    expect(await view(ann, chapterA, home)).toMatchObject({ body: "Hello all", mine: true, can_edit: true, can_delete: true, visiting_from: null });
+    expect((await view(ann, chapterA, home))!.edited_at).not.toBeNull();
+    expect(await view(abe, chapterA, home)).toMatchObject({ mine: false, can_edit: false, can_delete: false });
+    await expect(cc.editChapterComment(db, abe, { id: home, body: "x" })).rejects.toThrow("your own comments");
+    await expect(cc.deleteChapterComment(db, abe, { id: home })).rejects.toThrow("your own comments");
+
+    // Another chapter: read and add only.
+    expect(await view(bob, chapterA, home)).toMatchObject({ can_edit: false, can_delete: false });
+    const visit = await cc.addChapterComment(db, bob, { chapterId: chapterA, body: "Hi from McAllen" });
+    expect(await view(bob, chapterA, visit)).toMatchObject({ mine: true, can_edit: false, can_delete: false, visiting_from: "McAllen" });
+    await expect(cc.editChapterComment(db, bob, { id: visit, body: "x" })).rejects.toThrow("in your own chapter");
+    await expect(cc.deleteChapterComment(db, bob, { id: visit })).rejects.toThrow("in your own chapter");
+
+    // A leader can remove any comment in their chapter, but not rewrite it or reach another chapter.
+    const away = await cc.addChapterComment(db, bob, { chapterId: chapterB, body: "Home" });
+    await expect(cc.editChapterComment(db, leader, { id: visit, body: "x" })).rejects.toThrow("your own comments");
+    await expect(cc.deleteChapterComment(db, leader, { id: away })).rejects.toThrow("your own comments");
+    await cc.deleteChapterComment(db, leader, { id: visit });
+    expect(await db.select().from(s.auditLog).where(eq(s.auditLog.target_id, visit))).toHaveLength(1);
+    await cc.deleteChapterComment(db, admin, { id: away });
+    await cc.deleteChapterComment(db, ann, { id: home });
+    expect((await cc.getChapterComments(db, ann, {})).comments).toHaveLength(0);
+    expect((await cc.getChapterComments(db, ann, {})).chapter!.id).toBe(chapterA);
+    await expect(cc.addChapterComment(db, ann, { chapterId: chapterA, body: "   " })).rejects.toThrow("Write a comment");
+  });
+
+  it("keeps out applicants, and paused members can read but not comment", async () => {
+    const cc = await import("./chapter-comments");
+    const outsider = await createAccount(db, { email: "outsider-c@example.com", fullName: "Out", password: "password123" });
+    await expect(cc.getChapterComments(db, outsider, { chapterId: chapterA })).rejects.toThrow("approved members");
+    await expect(cc.addChapterComment(db, outsider, { chapterId: chapterA, body: "x" })).rejects.toThrow("approved members");
+    const [abe] = await db.select().from(s.users).where(eq(s.users.email, "abe-c@example.com"));
+    await db.update(s.chapterMemberships).set({ status: "paused" }).where(eq(s.chapterMemberships.user_id, abe!.id));
+    expect((await cc.getChapterComments(db, abe!.id, { chapterId: chapterA })).canComment).toBe(false);
+    await expect(cc.addChapterComment(db, abe!.id, { chapterId: chapterA, body: "x" })).rejects.toThrow("active chapter membership");
+  });
+});
+
 describe("roles and removal", () => {
   it("never removes the last administrator", async () => {
     await expect(
